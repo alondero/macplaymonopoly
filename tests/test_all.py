@@ -291,6 +291,22 @@ class GameTest(unittest.TestCase):
         self.assertNotEqual(crop(before_px, 322, 105, 492, 283), crop(px, 322, 105, 492, 283),
                             "status text did not advance after clicking the dice")
 
+    def test_picture_button_custom_draw_binds_owner_port(self):
+        with open(os.path.join(ROOT, "runtime", "control.c")) as f:
+            src = f.read()
+        start = src.index("    if (kind == KIND_CUSTOM) {")
+        end = src.index("    if (kind == 0) {", start)
+        branch = src[start:end]
+        self.assertIn("uint32_t saved_port = qd_port();", branch)
+        self.assertIn("if (saved_port != w) qd_set_port(w);", branch)
+        self.assertIn("if (saved_port != w) qd_set_port(saved_port);", branch)
+        self.assertLess(branch.index("qd_set_port(w);"), branch.index("call68k(drawproc);"))
+        self.assertLess(branch.index("call68k(drawproc);"), branch.index("qd_set_port(saved_port);"))
+        self.assertIn("RD32(s + PB_INVERTPROC)", branch)
+        self.assertIn("ctx_invert_rect(&d, r);", branch)
+        self.assertIn("ctx_fill_rect(&d, dr, &gray, 11);", branch)
+        self.assertIn("d.fg = textcol;", branch)
+
     def test_status_player_icons_and_deed_window_contents_render(self):
         status_shot = os.path.join(ROOT, "build", "status_icons.bmp")
         deed_shot = os.path.join(ROOT, "build", "deed_window.bmp")
@@ -343,7 +359,7 @@ class GameTest(unittest.TestCase):
         self.assertNotIn("FATAL", r.stderr)
         with open(shot, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
-        self.assertEqual(digest, "675b4cede685727340e654bc9e1fc7e68cf84db859dccac64ab56d86b383f1c4")
+        self.assertEqual(digest, "d9398c545281c700a2ea87fd4cbdca2fd4f9c2e90a2f9f124830c2551d946959")
 
     def test_extended_turn_sequence_does_not_crash(self):
         lines = [

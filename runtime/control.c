@@ -39,6 +39,7 @@ static int16_t ctl_val(uint32_t c, int off) { return (int16_t)RD16(cp(c) + off);
 #define PB_FRAME 24
 #define PB_PICTURE 40
 #define PB_DRAWPROC 42
+#define PB_INVERTPROC 46
 
 static int picture_button(uint32_t c) {
     int p = ctl_proc(c);
@@ -106,7 +107,7 @@ static void draw_control(uint32_t c, int hilite_part) {
     ctx_from_port(&d, w);
     Rect r = ctl_rect(c);
     int hil = RD8(p + C_HILITE);
-    int inactive = hil == 255;
+    int inactive = hil >= 254;
     char title[256];
     pstr_to_c(p + C_TITLE, title, sizeof title);
     int font = (ctl_proc(c) & 8) ? (int16_t)RD16(w + PORT_TXFONT) : 0;
@@ -115,10 +116,19 @@ static void draw_control(uint32_t c, int hilite_part) {
     uint32_t textcol = inactive ? 0x888888 : 0;
     int kind = ctl_kind(c);
     if (kind == KIND_CUSTOM) {
-        ctx_free(&d);
-        if (!picture_button(c)) return;
+        if (!picture_button(c)) {
+            ctx_free(&d);
+            return;
+        }
         uint32_t s = pb_state(c);
-        if (!s) return;
+        if (!s) {
+            ctx_free(&d);
+            return;
+        }
+        Rect dr = rd_rect(s + PB_FRAME);
+        if (rect_empty(dr)) dr = r;
+        uint32_t saved_port = qd_port();
+        if (saved_port != w) qd_set_port(w);
         uint32_t drawproc = RD32(s + PB_DRAWPROC);
         if (drawproc) {
             PUSH32(c);
@@ -128,19 +138,32 @@ static void draw_control(uint32_t c, int hilite_part) {
             int16_t pict = (int16_t)RD16(s + PB_PICTURE);
             if (pict) {
                 uint32_t ph = rsrc_get(FOURCC('P', 'I', 'C', 'T'), pict);
-                if (ph) {
-                    Rect dr = rd_rect(s + PB_FRAME);
-                    if (rect_empty(dr)) dr = r;
-                    qd_draw_picture(ph, dr);
-                }
+                if (ph) qd_draw_picture(ph, dr);
             }
         }
         if (title[0]) {
-            DrawCtx td;
-            ctx_from_port(&td, w);
-            ctx_draw_text(&td, r.left + 2, r.bottom - 3, (const uint8_t *)title, (int)strlen(title), font, size, 0, 1);
-            ctx_free(&td);
+            uint32_t fg = d.fg;
+            d.fg = textcol;
+            ctx_draw_text(&d, r.left + 2, r.bottom - 3, (const uint8_t *)title, (int)strlen(title), font, size, 0, 1);
+            d.fg = fg;
         }
+        if (hil == inButton || hilite_part == inButton) {
+            uint32_t invertproc = RD32(s + PB_INVERTPROC);
+            if (invertproc) {
+                PUSH32(c);
+                call68k(invertproc);
+                A(7) += 4;
+            } else {
+                ctx_invert_rect(&d, r);
+            }
+        }
+        if (inactive) {
+            Pat gray = {0};
+            for (int i = 0; i < 8; i++) gray.bits[i] = (i & 1) ? 0x55 : 0xAA;
+            ctx_fill_rect(&d, dr, &gray, 11);
+        }
+        if (saved_port != w) qd_set_port(saved_port);
+        ctx_free(&d);
         return;
     }
     if (kind == 0) {
