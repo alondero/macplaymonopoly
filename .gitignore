@@ -1,0 +1,21 @@
+# Local copies of commercial game data are required to build but must not be committed.
+Monopoly_2.1.sit
+MonopolyData/
+
+# Generated extraction, recompilation, objects, screenshots, and the linked executable.
+build/
+monopoly.exe
+
+# Downloaded extraction tools.
+tools/unar/
+
+# Local agent and editor state.
+.claude/
+.devin/
+.opencode/
+
+# Python caches and environments.
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
