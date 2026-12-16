@@ -53,6 +53,15 @@ def bmp_pixel_bgr(px, w, h, x, y):
     return px[at:at + 3]
 
 
+def count_chromatic(px, w, h, x0, y0, x1, y1):
+    count = 0
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            b, g, r = bmp_pixel_bgr(px, w, h, x, y)
+            if max(r, g, b) - min(r, g, b) > 30:
+                count += 1
+    return count
+
 def parse_windows_dump(path):
     """Read a dumpwindows file into (state, native windows, Mac windows)."""
     state, windows, mac = {}, [], []
@@ -282,6 +291,53 @@ class GameTest(unittest.TestCase):
         self.assertNotEqual(crop(before_px, 322, 105, 492, 283), crop(px, 322, 105, 492, 283),
                             "status text did not advance after clicking the dice")
 
+    def test_picture_button_custom_draw_binds_owner_port(self):
+        with open(os.path.join(ROOT, "runtime", "control.c")) as f:
+            src = f.read()
+        start = src.index("    if (kind == KIND_CUSTOM) {")
+        end = src.index("    if (kind == 0) {", start)
+        branch = src[start:end]
+        self.assertIn("uint32_t saved_port = qd_port();", branch)
+        self.assertIn("if (saved_port != w) qd_set_port(w);", branch)
+        self.assertIn("if (saved_port != w) qd_set_port(saved_port);", branch)
+        self.assertLess(branch.index("qd_set_port(w);"), branch.index("call68k(drawproc);"))
+        self.assertLess(branch.index("call68k(drawproc);"), branch.index("qd_set_port(saved_port);"))
+        self.assertIn("RD32(s + PB_INVERTPROC)", branch)
+        self.assertIn("ctx_invert_rect(&d, r);", branch)
+        self.assertIn("ctx_fill_rect(&d, dr, &gray, 11);", branch)
+        self.assertIn("d.fg = textcol;", branch)
+
+    def test_status_player_icons_and_deed_window_contents_render(self):
+        status_shot = os.path.join(ROOT, "build", "status_icons.bmp")
+        deed_shot = os.path.join(ROOT, "build", "deed_window.bmp")
+        for path in (status_shot, deed_shot):
+            if os.path.exists(path):
+                os.remove(path)
+        r = run_script("status_deeds_script.txt", [
+            "wait 120", "click 270 176", "wait 300",
+            "menu 129 1", "wait 180", "key return", "wait 240", "key return", "wait 300",
+            "screenshot build/status_icons.bmp",
+            "click 415 150", "wait 60", "click 415 310", "wait 900",
+            "key return", "wait 300",
+            "menucmd 34049", "wait 240",
+            "screenshot build/deed_window.bmp", "quit"])
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        self.assertNotIn("FATAL", r.stderr)
+
+        w, h, status_px = read_bmp(status_shot)
+        self.assertEqual((w, h), (640, 480))
+        # Player 1's red car and Player 2's brown dog appear before their names in the Status window.
+        self.assertGreater(count_chromatic(status_px, w, h, 326, 59, 352, 75), 10,
+                           "Player 1's token icon is missing from the Status window")
+        self.assertGreater(count_chromatic(status_px, w, h, 326, 74, 352, 94), 10,
+                           "Player 2's token icon is missing from the Status window")
+
+        w, h, deed_px = read_bmp(deed_shot)
+        self.assertEqual((w, h), (640, 480))
+        # After buying Vermont Avenue, Player 1's deed window contains a coloured miniature deed.
+        self.assertGreater(count_chromatic(deed_px, w, h, 32, 70, 188, 147), 10,
+                           "Player 1's deed window is empty after buying Vermont Avenue")
+
     def test_all_seven_players_complete_turns_and_control_wraps_round(self):
         shot = os.path.join(ROOT, "build", "roundtrip_test.bmp")
         if os.path.exists(shot):
@@ -303,7 +359,7 @@ class GameTest(unittest.TestCase):
         self.assertNotIn("FATAL", r.stderr)
         with open(shot, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
-        self.assertEqual(digest, "7d7890a4bb3a180ef6a5a6462755fe9ff22beee2029bf2ec448fb3a3d57e28a9")
+        self.assertEqual(digest, "d9398c545281c700a2ea87fd4cbdca2fd4f9c2e90a2f9f124830c2551d946959")
 
     def test_extended_turn_sequence_does_not_crash(self):
         lines = [

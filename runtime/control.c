@@ -32,6 +32,42 @@ static uint32_t popup_menu(uint32_t c) { return RD32(deref(RD32(cp(c) + C_DATA))
 static Rect ctl_rect(uint32_t c) { return rd_rect(cp(c) + C_RECT); }
 static int16_t ctl_val(uint32_t c, int off) { return (int16_t)RD16(cp(c) + off); }
 
+#define PB_STATE_SIZE 50
+#define PB_CONTROL 12
+#define PB_RGN1 16
+#define PB_RGN2 20
+#define PB_FRAME 24
+#define PB_PICTURE 40
+#define PB_DRAWPROC 42
+#define PB_INVERTPROC 46
+
+static int picture_button(uint32_t c) {
+    int p = ctl_proc(c);
+    return p >= 2048 && p < 2064;
+}
+
+static uint32_t pb_state(uint32_t c) { return picture_button(c) ? RD32(cp(c) + C_DATA) : 0; }
+
+static void pb_init(uint32_t c) {
+    if (!picture_button(c)) return;
+    uint32_t s = mm_new_ptr(PB_STATE_SIZE);
+    if (!s) return;
+    memset(mem + s, 0, PB_STATE_SIZE);
+    WR32(s + PB_CONTROL, c);
+    WR32(s + PB_RGN1, rgn_new());
+    WR32(s + PB_RGN2, rgn_new());
+    WR32(cp(c) + C_DATA, s);
+}
+
+static void pb_dispose(uint32_t c) {
+    uint32_t s = pb_state(c);
+    if (!s) return;
+    if (RD32(s + PB_RGN1)) rgn_dispose(RD32(s + PB_RGN1));
+    if (RD32(s + PB_RGN2)) rgn_dispose(RD32(s + PB_RGN2));
+    mm_dispose_ptr(s);
+    WR32(cp(c) + C_DATA, 0);
+}
+
 static int sb_vertical(Rect r) { return (r.bottom - r.top) > (r.right - r.left); }
 
 static Rect thumb_rect(uint32_t c) {
@@ -71,7 +107,7 @@ static void draw_control(uint32_t c, int hilite_part) {
     ctx_from_port(&d, w);
     Rect r = ctl_rect(c);
     int hil = RD8(p + C_HILITE);
-    int inactive = hil == 255;
+    int inactive = hil >= 254;
     char title[256];
     pstr_to_c(p + C_TITLE, title, sizeof title);
     int font = (ctl_proc(c) & 8) ? (int16_t)RD16(w + PORT_TXFONT) : 0;
@@ -80,6 +116,53 @@ static void draw_control(uint32_t c, int hilite_part) {
     uint32_t textcol = inactive ? 0x888888 : 0;
     int kind = ctl_kind(c);
     if (kind == KIND_CUSTOM) {
+        if (!picture_button(c)) {
+            ctx_free(&d);
+            return;
+        }
+        uint32_t s = pb_state(c);
+        if (!s) {
+            ctx_free(&d);
+            return;
+        }
+        Rect dr = rd_rect(s + PB_FRAME);
+        if (rect_empty(dr)) dr = r;
+        uint32_t saved_port = qd_port();
+        if (saved_port != w) qd_set_port(w);
+        uint32_t drawproc = RD32(s + PB_DRAWPROC);
+        if (drawproc) {
+            PUSH32(c);
+            call68k(drawproc);
+            A(7) += 4;
+        } else {
+            int16_t pict = (int16_t)RD16(s + PB_PICTURE);
+            if (pict) {
+                uint32_t ph = rsrc_get(FOURCC('P', 'I', 'C', 'T'), pict);
+                if (ph) qd_draw_picture(ph, dr);
+            }
+        }
+        if (title[0]) {
+            uint32_t fg = d.fg;
+            d.fg = textcol;
+            ctx_draw_text(&d, r.left + 2, r.bottom - 3, (const uint8_t *)title, (int)strlen(title), font, size, 0, 1);
+            d.fg = fg;
+        }
+        if (hil == inButton || hilite_part == inButton) {
+            uint32_t invertproc = RD32(s + PB_INVERTPROC);
+            if (invertproc) {
+                PUSH32(c);
+                call68k(invertproc);
+                A(7) += 4;
+            } else {
+                ctx_invert_rect(&d, r);
+            }
+        }
+        if (inactive) {
+            Pat gray = {0};
+            for (int i = 0; i < 8; i++) gray.bits[i] = (i & 1) ? 0x55 : 0xAA;
+            ctx_fill_rect(&d, dr, &gray, 11);
+        }
+        if (saved_port != w) qd_set_port(saved_port);
         ctx_free(&d);
         return;
     }
@@ -178,6 +261,7 @@ void ctl_draw_all(uint32_t w) {
 
 static void dispose_control(uint32_t c) {
     if (ctl_kind(c) == KIND_POPUP && RD32(cp(c) + C_DATA)) mm_dispose_handle(RD32(cp(c) + C_DATA));
+    else pb_dispose(c);
     uint32_t w = RD32(cp(c) + C_OWNER);
     uint32_t prev = 0;
     for (uint32_t x = RD32(w + W_CTLLIST); x; prev = x, x = RD32(cp(x) + C_NEXT))
@@ -216,6 +300,7 @@ uint32_t ctl_new(uint32_t w, Rect r, const char *title, int vis, int value, int 
         WR16(p + C_MAX, (uint16_t)(m ? menu_count_items(m) : 0));
         WR16(p + C_VALUE, (uint16_t)(value > 0 ? value : 1));
     }
+    pb_init(c);
     /* append to end of list */
     uint32_t last = RD32(w + W_CTLLIST);
     if (!last) WR32(w + W_CTLLIST, c);
