@@ -850,6 +850,58 @@ static int unpack_bits16(uint32_t *src, uint8_t *dst, int n) {
     return o;
 }
 
+static void pict_scale_mask(HRgn *out, const HRgn *mask, Rect dr, Rect mapped) {
+    hr_free(out);
+    int sw = dr.right - dr.left, sh = dr.bottom - dr.top;
+    int dw = mapped.right - mapped.left, dh = mapped.bottom - mapped.top;
+    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) {
+        hr_from_rect(out, mkrect(0, 0, 0, 0));
+        return;
+    }
+    out->top = mapped.top;
+    out->bottom = mapped.bottom;
+    out->start = (int *)calloc((size_t)(mapped.bottom - mapped.top + 1), sizeof(int));
+    out->xs = NULL;
+    out->nxs = out->capxs = 0;
+    for (int y = mapped.top; y < mapped.bottom; y++) {
+        out->start[y - mapped.top] = out->nxs;
+        int sy = dr.top + (y - mapped.top) * sh / dh;
+        const int16_t *xs;
+        int n = hr_row(mask, sy, &xs);
+        if (!n) continue;
+        int open = 0;
+        for (int x = mapped.left; x < mapped.right; x++) {
+            int sx = dr.left + (x - mapped.left) * sw / dw;
+            int inside = 0;
+            for (int i = 0; i + 1 < n; i += 2)
+                if (sx >= xs[i] && sx < xs[i + 1]) { inside = 1; break; }
+            if (inside && !open) {
+                if (out->nxs == out->capxs) {
+                    out->capxs = out->capxs ? out->capxs * 2 : 64;
+                    out->xs = (int16_t *)realloc(out->xs, sizeof(int16_t) * out->capxs);
+                }
+                out->xs[out->nxs++] = (int16_t)x;
+                open = 1;
+            } else if (!inside && open) {
+                if (out->nxs == out->capxs) {
+                    out->capxs = out->capxs ? out->capxs * 2 : 64;
+                    out->xs = (int16_t *)realloc(out->xs, sizeof(int16_t) * out->capxs);
+                }
+                out->xs[out->nxs++] = (int16_t)x;
+                open = 0;
+            }
+        }
+        if (open) {
+            if (out->nxs == out->capxs) {
+                out->capxs = out->capxs ? out->capxs * 2 : 64;
+                out->xs = (int16_t *)realloc(out->xs, sizeof(int16_t) * out->capxs);
+            }
+            out->xs[out->nxs++] = (int16_t)mapped.right;
+        }
+    }
+    out->start[mapped.bottom - mapped.top] = out->nxs;
+}
+
 static void pict_bits(DrawCtx *c, uint32_t *pp, int op, Rect picFrame, Rect dst) {
     uint32_t p = *pp;
     if (op == 0x9A || op == 0x9B) p += 4;
@@ -876,7 +928,16 @@ static void pict_bits(DrawCtx *c, uint32_t *pp, int op, Rect picFrame, Rect dst)
     Rect sr = rd_rect(p), dr = rd_rect(p + 8);
     int mode = RD16(p + 16);
     p += 18;
-    if (op == 0x91 || op == 0x99 || op == 0x9B) p += RD16(p);
+    HRgn mask;
+    hr_init(&mask);
+    int have_mask = op == 0x91 || op == 0x99 || op == 0x9B;
+    if (have_mask) {
+        int rgn_size = RD16(p);
+        uint32_t tmp_rgn = mm_new_handle_from(mem + p, (uint32_t)rgn_size);
+        hr_from_mac(&mask, tmp_rgn);
+        mm_dispose_handle(tmp_rgn);
+        p += rgn_size;
+    }
     int h = bounds.bottom - bounds.top;
     int rowlen = rb;
     if (depth == 32 && packType == 4) rowlen = (bounds.right - bounds.left) * cmpCount;
@@ -921,7 +982,12 @@ static void pict_bits(DrawCtx *c, uint32_t *pp, int op, Rect picFrame, Rect dst)
         mapped.top = (int16_t)(dst.top + (dr.top - picFrame.top) * dh / ph);
         mapped.bottom = (int16_t)(dst.top + (dr.bottom - picFrame.top) * dh / ph);
     }
-    draw_bits_from_surface(c, &s, sr, mapped, mode & 7, NULL);
+    HRgn scaled_mask;
+    hr_init(&scaled_mask);
+    if (have_mask) pict_scale_mask(&scaled_mask, &mask, dr, mapped);
+    draw_bits_from_surface(c, &s, sr, mapped, mode & 7, have_mask ? &scaled_mask : NULL);
+    hr_free(&scaled_mask);
+    hr_free(&mask);
     mm_dispose_handle(tmp);
     if (ctab) mm_dispose_handle(ctab);
     free(pix);
@@ -947,7 +1013,6 @@ void qd_draw_picture(uint32_t pich, Rect dst) {
     uint32_t p = base + 10, end = base + size;
     DrawCtx c;
     ctx_from_port(&c, qd_port());
-    if (rt_trace_traps) rt_log("DrawPicture base=%08X size=%u head=%04X frame=(%d,%d)-(%d,%d)", base, size, RD16(base + 10), frame.top, frame.left, frame.bottom, frame.right);
     int v1 = RD16(p) == 0x1101;
     int v2 = RD16(p) == 0x0011;
     if (!v1 && !v2) { rt_warn_once("pictv", "PICT has unknown version %04X", RD16(p)); ctx_free(&c); return; }

@@ -53,14 +53,27 @@ def bmp_pixel_bgr(px, w, h, x, y):
     return px[at:at + 3]
 
 
-def count_chromatic(px, w, h, x0, y0, x1, y1):
+def count_pixels(px, w, h, x0, y0, x1, y1, predicate):
     count = 0
     for y in range(y0, y1):
         for x in range(x0, x1):
             b, g, r = bmp_pixel_bgr(px, w, h, x, y)
-            if max(r, g, b) - min(r, g, b) > 30:
+            if predicate(r, g, b):
                 count += 1
     return count
+
+
+def count_chromatic(px, w, h, x0, y0, x1, y1):
+    return count_pixels(px, w, h, x0, y0, x1, y1, lambda r, g, b: max(r, g, b) - min(r, g, b) > 30)
+
+
+def pixel_bbox(px, w, h, x0, y0, x1, y1, predicate):
+    points = [(x, y) for y in range(y0, y1) for x in range(x0, x1)
+              if predicate(*reversed(bmp_pixel_bgr(px, w, h, x, y)))]
+    if not points:
+        return None
+    return (min(x for x, _ in points), min(y for _, y in points),
+            max(x for x, _ in points) + 1, max(y for _, y in points) + 1)
 
 def parse_windows_dump(path):
     """Read a dumpwindows file into (state, native windows, Mac windows)."""
@@ -303,7 +316,7 @@ class GameTest(unittest.TestCase):
         self.assertLess(branch.index("qd_set_port(w);"), branch.index("call68k(drawproc);"))
         self.assertLess(branch.index("call68k(drawproc);"), branch.index("qd_set_port(saved_port);"))
         self.assertIn("RD32(s + PB_INVERTPROC)", branch)
-        self.assertIn("ctx_invert_rect(&d, r);", branch)
+        self.assertIn("ctx_invert_rect(&d, tr);", branch)
         self.assertIn("ctx_fill_rect(&d, dr, &gray, 11);", branch)
         self.assertIn("d.fg = textcol;", branch)
 
@@ -317,9 +330,9 @@ class GameTest(unittest.TestCase):
             "wait 120", "click 270 176", "wait 300",
             "menu 129 1", "wait 180", "key return", "wait 240", "key return", "wait 300",
             "screenshot build/status_icons.bmp",
-            "click 415 150", "wait 60", "click 415 310", "wait 900",
-            "key return", "wait 300",
-            "menucmd 34049", "wait 240",
+            "click 415 310", "wait 1000",
+            "key return", "wait 500",
+            "menucmd 34050", "wait 240",
             "screenshot build/deed_window.bmp", "quit"])
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         self.assertNotIn("FATAL", r.stderr)
@@ -331,12 +344,30 @@ class GameTest(unittest.TestCase):
                            "Player 1's token icon is missing from the Status window")
         self.assertGreater(count_chromatic(status_px, w, h, 326, 74, 352, 94), 10,
                            "Player 2's token icon is missing from the Status window")
+        # The token pictures have natural landscape frames (the car is 21x8 and the dog is 20x14).
+        # They must be vertically centred in their square 21x21 controls, not scaled to fill them.
+        car = pixel_bbox(status_px, w, h, 335, 50, 375, 90, lambda r, g, b: r > 180 and g < 80 and b < 80)
+        self.assertIsNotNone(car, "Player 1's red car is missing from the Status window")
+        self.assertLessEqual(car[3] - car[1], 10,
+                             f"Player 1's car is vertically stretched: bbox {car}")
+        dog = pixel_bbox(status_px, w, h, 335, 70, 375, 110, lambda r, g, b: (r, g, b) == (204, 102, 0))
+        self.assertIsNotNone(dog, "Player 2's brown dog is missing from the Status window")
+        self.assertLessEqual(dog[3] - dog[1], 14,
+                             f"Player 2's dog is vertically stretched: bbox {dog}")
 
         w, h, deed_px = read_bmp(deed_shot)
         self.assertEqual((w, h), (640, 480))
-        # After buying Vermont Avenue, Player 1's deed window contains a coloured miniature deed.
-        self.assertGreater(count_chromatic(deed_px, w, h, 32, 70, 188, 147), 10,
-                           "Player 1's deed window is empty after buying Vermont Avenue")
+        # After buying Baltic Avenue, Player 2's deed row is a small card icon followed by
+        # text on the white window. The just-bought deed's title is legitimately highlighted,
+        # but the card itself must keep its natural 20x19 shape and purple band.
+        white = count_pixels(deed_px, w, h, 57, 137, 167, 158, lambda r, g, b: (r, g, b) == (255, 255, 255))
+        self.assertGreater(white, 1000,
+                           f"Player 2's Baltic deed row fills its control instead of leaving a white background ({white} white pixels)")
+        icon_black = count_pixels(deed_px, w, h, 57, 137, 78, 158, lambda r, g, b: (r, g, b) == (0, 0, 0))
+        self.assertLess(icon_black, 300,
+                        f"Player 2's Baltic deed card icon is a solid black block ({icon_black} black pixels)")
+        self.assertGreater(count_chromatic(deed_px, w, h, 57, 137, 78, 158), 40,
+                           "Player 2's Baltic deed card icon has no purple colour band")
 
     def test_all_seven_players_complete_turns_and_control_wraps_round(self):
         shot = os.path.join(ROOT, "build", "roundtrip_test.bmp")
@@ -359,7 +390,7 @@ class GameTest(unittest.TestCase):
         self.assertNotIn("FATAL", r.stderr)
         with open(shot, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
-        self.assertEqual(digest, "d9398c545281c700a2ea87fd4cbdca2fd4f9c2e90a2f9f124830c2551d946959")
+        self.assertEqual(digest, "0c61f6da881d1ee4dcfbdf0c3cee9e64c33cb4702c20ab42ddc5b8801f09dd50")
 
     def test_extended_turn_sequence_does_not_crash(self):
         lines = [
