@@ -497,6 +497,62 @@ class GameTest(unittest.TestCase):
         ask = next(m for m in mac if m["title"] == "Ask Save")
         self.assertEqual((ask["visible"], ask["native"], ask["background"], ask["front"]), ("1", "1", "0", "1"))
 
+    def test_game_options_persist_between_sessions(self):
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "build"), prefix="prefs-data-") as data_dir:
+            r = run_script("prefs_save_persist_script.txt", [
+                "wait 120", "click 270 176", "wait 200",
+                "menucmd 33034", "wait 200",
+                "click 200 141", "wait 100",
+                "click 188 383", "wait 200",
+                "quit"], data_dir=data_dir)
+            self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+            self.assertNotIn("FATAL", r.stderr)
+            files = [os.path.join(data_dir, n) for n in os.listdir(data_dir)]
+            self.assertEqual(len(files), 1, files)
+            with open(files[0], "rb") as f:
+                saved = f.read()
+            import rsrc
+            opts = [res for res in rsrc.parse(saved) if res.type == b"Opts" and res.id == 1024]
+            self.assertEqual(len(opts), 1, "settings file has no Opts resource")
+            self.assertEqual(len(opts[0].data), 20)
+            self.assertEqual(struct.unpack(">H", opts[0].data[:2])[0], 6)
+
+            shot = os.path.join(ROOT, "build", "prefs_reloaded.bmp")
+            if os.path.exists(shot):
+                os.remove(shot)
+            r = run_script("prefs_reload_persist_script.txt", [
+                "wait 120", "click 270 176", "wait 200",
+                "menucmd 33034", "wait 200",
+                "screenshot build/prefs_reloaded.bmp", "quit"], data_dir=data_dir)
+            self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+            self.assertNotIn("FATAL", r.stderr)
+            w, h, px = read_bmp(shot)
+            dark = count_pixels(px, w, h, 169, 136, 179, 146, lambda r, g, b: max(r, g, b) < 64)
+            self.assertGreater(dark, 5, "saved game option was not restored on the next run")
+
+    def test_ui_scale_persists_between_sessions(self):
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "build"), prefix="scale-data-") as data_dir:
+            first_dump = os.path.join(ROOT, "build", "ui_scale_before.txt")
+            reload_dump = os.path.join(ROOT, "build", "ui_scale_reload.txt")
+            for path in (first_dump, reload_dump):
+                if os.path.exists(path):
+                    os.remove(path)
+            r = run_script("ui_scale_save_persist_script.txt", [
+                "wait 120", "dumpwindows build/ui_scale_before.txt",
+                "scale 3", "wait 60", "quit"], data_dir=data_dir)
+            self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+            self.assertNotIn("FATAL", r.stderr)
+            state, _, _ = parse_windows_dump(first_dump)
+            self.assertEqual(state.get("scale"), "2")
+            r = run_script("ui_scale_reload_persist_script.txt", [
+                "wait 120", "dumpwindows build/ui_scale_reload.txt", "quit"], data_dir=data_dir)
+            self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+            self.assertNotIn("FATAL", r.stderr)
+            state, _, _ = parse_windows_dump(reload_dump)
+            self.assertEqual(state.get("scale"), "3")
+
     def test_startup_does_not_report_out_of_memory(self):
         r = run_script("memory_script.txt", ["wait 120", "quit"], extra_args=("--trace-traps",))
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])

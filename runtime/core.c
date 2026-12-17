@@ -319,7 +319,7 @@ void rt_init(bool headless, int scale, const char *script) {
 int rt_main(int argc, char **argv) {
     plat_attach_console();
     bool headless = false;
-    int scale = 2;
+    int scale = 0;
     const char *script = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--headless")) headless = true;
