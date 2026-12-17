@@ -114,6 +114,35 @@ void plat_set_data_dir(const char *dir) {
     while (n > 3 && (data_dir[n - 1] == '\\' || data_dir[n - 1] == '/')) data_dir[--n] = 0;
 }
 
+static void host_settings_path(char *out, int n) {
+    snprintf(out, n, "%s\\settings.ini", data_dir);
+}
+
+static int load_saved_ui_scale(void) {
+    char path[MAX_PATH];
+    host_settings_path(path, sizeof path);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char line[128];
+    int saved = 0;
+    while (fgets(line, sizeof line, f)) {
+        int v = 0;
+        if (sscanf(line, "ui_scale=%d", &v) == 1 && (v == 2 || v == 3)) saved = v;
+    }
+    fclose(f);
+    return saved;
+}
+
+static void save_ui_scale(int s) {
+    if (s != 2 && s != 3) return;
+    char path[MAX_PATH];
+    host_settings_path(path, sizeof path);
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    fprintf(f, "ui_scale=%d\n", s);
+    fclose(f);
+}
+
 static int mac_keycode(int vk) {
     static const struct { int vk, mac; } map[] = {
         {'A', 0x00}, {'S', 0x01}, {'D', 0x02}, {'F', 0x03}, {'H', 0x04}, {'G', 0x05}, {'Z', 0x06},
@@ -589,6 +618,7 @@ void plat_set_ui_scale(int s) {
     if (s != 2 && s != 3) return;
     int changed = s != scale;
     scale = s;
+    save_ui_scale(s);
     menu_dirty = 1;
     if (plat_headless || !changed) return;
     syncing++;
@@ -844,7 +874,6 @@ void plat_attach_console(void) {
 
 void plat_init(bool headless, int sc) {
     plat_headless = headless;
-    scale = sc < 1 ? 1 : sc;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&t0);
     if (!data_dir[0]) {
@@ -854,6 +883,12 @@ void plat_init(bool headless, int sc) {
         strncat(data_dir, "\\MonopolyData", MAX_PATH - strlen(data_dir) - 1);
     }
     CreateDirectoryA(data_dir, NULL);
+    if (sc >= 1) {
+        scale = sc;
+    } else {
+        int saved = load_saved_ui_scale();
+        scale = saved ? saved : 2;
+    }
     if (!headless) SetProcessDPIAware();
     choose_screen_size();
     mouse.h = (int16_t)(SCREEN_W / 2);

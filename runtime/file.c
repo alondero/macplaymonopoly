@@ -36,9 +36,16 @@ typedef struct { HANDLE h; int used; } HostFile;
 static HostFile files[MAXFILES];
 #define REF_BASE 10
 
+static char cur_dir[MAX_PATH];
+
 static const char *dir_for(int16_t vref) {
     if (vref <= -100 && vref > -100 - ndirs) return dirs[-100 - vref];
-    return plat_data_dir();
+    return cur_dir[0] ? cur_dir : plat_data_dir();
+}
+
+void file_set_volume(int16_t vref) {
+    if (vref <= -100 && vref > -100 - ndirs) snprintf(cur_dir, sizeof cur_dir, "%s", dirs[-100 - vref]);
+    else cur_dir[0] = 0;
 }
 
 static int16_t vref_for_dir(const char *dir) {
@@ -51,9 +58,7 @@ static int16_t vref_for_dir(const char *dir) {
 }
 
 /* Mac file name (possibly a "Volume:Folder:name" path) to a host path. */
-static void host_path(int16_t vref, uint32_t pname, char *out, int max) {
-    char name[256];
-    pstr_to_c(pname, name, sizeof name);
+static void build_host_path(int16_t vref, const char *name, char *out, int max) {
     char built[MAX_PATH];
     snprintf(built, sizeof built, "%s", dir_for(vref));
     const char *p = name;
@@ -94,6 +99,16 @@ static void host_path(int16_t vref, uint32_t pname, char *out, int max) {
         strncat(built, clean, sizeof built - strlen(built) - 1);
     }
     snprintf(out, max, "%s", built);
+}
+
+static void host_path(int16_t vref, uint32_t pname, char *out, int max) {
+    char name[256];
+    pstr_to_c(pname, name, sizeof name);
+    build_host_path(vref, name, out, max);
+}
+
+void host_mac_path(const char *name, char *out, int max) {
+    build_host_path(-1, name, out, max);
 }
 
 static int16_t err_from_win(void) {

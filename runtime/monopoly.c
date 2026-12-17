@@ -63,7 +63,13 @@ static void t_GetVol(uint32_t op) {
     WR16(pb + 16, 0);
     D(0) = 0;
 }
-static void t_SetVol(uint32_t op) { (void)op; WR16(A(0) + 16, 0); D(0) = 0; }
+static void t_SetVol(uint32_t op) {
+    (void)op;
+    uint32_t pb = A(0);
+    file_set_volume((int16_t)RD16(pb + 22));
+    WR16(pb + 16, 0);
+    D(0) = 0;
+}
 static void t_GetVolInfo(uint32_t op) {
     (void)op;
     uint32_t pb = A(0);
@@ -251,12 +257,6 @@ static void t_GetEntryColor(uint32_t op) {
     if (rgb) { WR16(rgb, c[0]); WR16(rgb + 2, c[1]); WR16(rgb + 4, c[2]); }
 }
 
-static void t_OpenResFile(uint32_t op) { (void)op; pop_l(); ret_w(1); }
-static void t_UpdateResFile(uint32_t op) { (void)op; pop_w(); }
-static void t_CreateResFile(uint32_t op) { (void)op; pop_l(); }
-static void t_AddResource(uint32_t op) { (void)op; pop_l(); pop_w(); pop_l(); pop_l(); }
-static void t_RmveResource(uint32_t op) { (void)op; pop_l(); }
-
 #define D_ITEMS 156
 static uint32_t mono_item_at(uint32_t d, int item) {
     uint32_t q = deref(RD32(d + D_ITEMS)) + 2;
@@ -409,11 +409,6 @@ void monopoly_register(void) {
     TB(0xAA99, t_AnimateEntry);
     TB(0xAA9A, t_AnimatePalette);
     TB(0xAA9B, t_GetEntryColor);
-    TB(0xA997, t_OpenResFile);
-    TB(0xA999, t_UpdateResFile);
-    TB(0xA9B1, t_CreateResFile);
-    TB(0xA9AB, t_AddResource);
-    TB(0xA9AD, t_RmveResource);
     TB(0xA827, t_HideDialogItem);
     TB(0xA828, t_ShowDialogItem);
     TB(0xA984, t_FindDialogItem);
