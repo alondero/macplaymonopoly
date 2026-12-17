@@ -186,8 +186,24 @@ void t_FP68K(uint32_t op) {
         store(fmt, dst, rd_ext(src));
         break;
     case 0x12: dst = pop_l(); wr_ext(dst, sqrtl(rd_ext(dst))); break;
-    case 0x14: dst = pop_l(); wr_ext(dst, rintl(rd_ext(dst))); break;
+    case 0x14: {
+        dst = pop_l();
+        long double v = rd_ext(dst);
+        switch (env & 0x6000) {
+        case 0x2000: v = ceill(v); break;
+        case 0x4000: v = floorl(v); break;
+        case 0x6000: v = truncl(v); break;
+        default: v = rintl(v); break;
+        }
+        wr_ext(dst, v);
+        break;
+    }
     case 0x16: dst = pop_l(); wr_ext(dst, truncl(rd_ext(dst))); break;
+    case 0x17:
+        dst = pop_l();
+        WR16(dst, env);
+        env = 0;
+        break;
     case 0x0D: dst = pop_l(); wr_ext(dst, -rd_ext(dst)); break;
     case 0x0F: dst = pop_l(); wr_ext(dst, fabsl(rd_ext(dst))); break;
     case 0x18: dst = pop_l(); src = pop_l(); wr_ext(dst, ldexpl(rd_ext(dst), (int16_t)RD16(src))); break;

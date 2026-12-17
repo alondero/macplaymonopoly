@@ -497,6 +497,27 @@ class GameTest(unittest.TestCase):
         ask = next(m for m in mac if m["title"] == "Ask Save")
         self.assertEqual((ask["visible"], ask["native"], ask["background"], ask["front"]), ("1", "1", "0", "1"))
 
+    def test_card_auto_close_page_click_does_not_crash(self):
+        import tempfile
+        before = os.path.join(ROOT, "build", "card_auto_close_before.bmp")
+        after = os.path.join(ROOT, "build", "card_auto_close_after.bmp")
+        for path in (before, after):
+            if os.path.exists(path):
+                os.remove(path)
+        with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "build"), prefix="card-options-data-") as data_dir:
+            r = run_script("card_auto_close_script.txt", [
+                "wait 90", "click 270 176", "wait 60",
+                "menucmd 33034", "wait 60", "screenshot build/card_auto_close_before.bmp",
+                "click 390 348", "wait 60", "screenshot build/card_auto_close_after.bmp",
+                "quit"], data_dir=data_dir)
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        self.assertNotIn("FATAL", r.stderr)
+        with open(before, "rb") as f:
+            before_px = f.read()
+        with open(after, "rb") as f:
+            after_px = f.read()
+        self.assertNotEqual(after_px, before_px, "the Card Auto-Close control did not respond to the click")
+
     def test_game_options_persist_between_sessions(self):
         import tempfile
         with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "build"), prefix="prefs-data-") as data_dir:
