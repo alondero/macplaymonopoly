@@ -390,7 +390,7 @@ class GameTest(unittest.TestCase):
         self.assertNotIn("FATAL", r.stderr)
         with open(shot, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
-        self.assertEqual(digest, "0c61f6da881d1ee4dcfbdf0c3cee9e64c33cb4702c20ab42ddc5b8801f09dd50")
+        self.assertEqual(digest, "81cf8585937cec1b307120ab820feec8c58c10b7a5081f134041667b86fe3125")
 
     def test_extended_turn_sequence_does_not_crash(self):
         lines = [

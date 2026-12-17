@@ -25,11 +25,28 @@ static double monotonic_ms(void) {
     return (double)(t.QuadPart - t0.QuadPart) * 1000.0 / (double)freq.QuadPart;
 }
 
+static void log_sanitized(const char *prefix, const char *fmt, va_list ap) {
+    va_list copy;
+    va_copy(copy, ap);
+    int n = vsnprintf(NULL, 0, fmt, copy);
+    va_end(copy);
+    if (n < 0) return;
+    char *buf = (char *)malloc((size_t)n + 1);
+    if (!buf) return;
+    vsnprintf(buf, (size_t)n + 1, fmt, ap);
+    if (prefix) fputs(prefix, stderr);
+    for (int i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)buf[i];
+        fputc(c < 0x80 ? c : '?', stderr);
+    }
+    free(buf);
+}
+
 void rt_log(const char *fmt, ...) {
     if (rt_lag_trace) fprintf(stderr, "lag %.3f ", monotonic_ms());
     va_list ap;
     va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
+    log_sanitized(NULL, fmt, ap);
     va_end(ap);
     fputc('\n', stderr);
     fflush(stderr);
@@ -37,10 +54,10 @@ void rt_log(const char *fmt, ...) {
 
 void rt_lag(const char *fmt, ...) {
     if (!rt_lag_trace) return;
+    fprintf(stderr, "lag %.3f ", monotonic_ms());
     va_list ap;
     va_start(ap, fmt);
-    fprintf(stderr, "lag %.3f ", monotonic_ms());
-    vfprintf(stderr, fmt, ap);
+    log_sanitized(NULL, fmt, ap);
     va_end(ap);
     fputc(10, stderr);
     fflush(stderr);
@@ -82,8 +99,7 @@ static void dump_state(void) {
 void rt_fatal(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    fprintf(stderr, "FATAL: ");
-    vfprintf(stderr, fmt, ap);
+    log_sanitized("FATAL: ", fmt, ap);
     va_end(ap);
     fputc('\n', stderr);
     dump_state();

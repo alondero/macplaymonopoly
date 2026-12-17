@@ -15,7 +15,6 @@ typedef struct {
     uint32_t handle;
     int system;
     int file_ref;
-    int detached;
 } RsrcEntry;
 
 #define MAX_RESFILES 16
@@ -77,7 +76,7 @@ static void remove_entries_for_file(int16_t ref) {
 }
 
 static void sync_entry_from_handle(RsrcEntry *e) {
-    if (!e->owned || !e->file_ref || e->detached || !e->handle) return;
+    if (!e->owned || !e->file_ref || !e->handle) return;
     uint32_t sz = mm_handle_size(e->handle);
     uint32_t p = RD32(e->handle);
     if (sz != e->len || (sz && p && memcmp(e->data, mem + p, sz) != 0)) {
@@ -159,7 +158,7 @@ static int write_file_entries(const char *path, int16_t ref) {
     sync_file_handles(ref);
     int nent = 0;
     for (int i = 0; i < nentries; i++)
-        if (entries[i].file_ref == ref && !entries[i].detached) nent++;
+        if (entries[i].file_ref == ref) nent++;
     int *idx = (int *)malloc(sizeof(int) * (nent ? nent : 1));
     uint32_t *doffs = (uint32_t *)malloc(sizeof(uint32_t) * (nent ? nent : 1));
     int *nameoffs = (int *)malloc(sizeof(int) * (nent ? nent : 1));
@@ -173,7 +172,7 @@ static int write_file_entries(const char *path, int16_t ref) {
     int k = 0, ntypes = 0;
     for (int i = 0; i < nentries; i++) {
         RsrcEntry *e = &entries[i];
-        if (e->file_ref != ref || e->detached) continue;
+        if (e->file_ref != ref) continue;
         idx[k] = i;
         doffs[k] = (uint32_t)data.len;
         if (!buf32(&data, e->len) || (e->len && !bufbytes(&data, e->data, e->len))) goto fail;
@@ -364,7 +363,7 @@ void rsrc_init(void) {
 
 static RsrcEntry *find_in_file(int16_t ref, uint32_t type, int16_t id) {
     for (int i = 0; i < nentries; i++)
-        if (!entries[i].detached && entries[i].file_ref == ref && entries[i].type == type && entries[i].id == id)
+        if (entries[i].file_ref == ref && entries[i].type == type && entries[i].id == id)
             return &entries[i];
     return NULL;
 }
@@ -375,15 +374,15 @@ static RsrcEntry *find(uint32_t type, int16_t id) {
         if (e) return e;
     }
     for (int i = 0; i < nentries; i++)
-        if (!entries[i].detached && entries[i].file_ref >= 2 && entries[i].file_ref != cur_ref &&
+        if (entries[i].file_ref >= 2 && entries[i].file_ref != cur_ref &&
             entries[i].type == type && entries[i].id == id)
             return &entries[i];
     for (int i = 0; i < nentries; i++)
-        if (!entries[i].detached && entries[i].file_ref == 0 && !entries[i].system && entries[i].type == type &&
+        if (entries[i].file_ref == 0 && !entries[i].system && entries[i].type == type &&
             entries[i].id == id)
             return &entries[i];
     for (int i = 0; i < nentries; i++)
-        if (!entries[i].detached && entries[i].system && entries[i].type == type && entries[i].id == id)
+        if (entries[i].system && entries[i].type == type && entries[i].id == id)
             return &entries[i];
     return NULL;
 }
@@ -391,7 +390,7 @@ static RsrcEntry *find(uint32_t type, int16_t id) {
 static RsrcEntry *find_handle(uint32_t h) {
     if (!h) return NULL;
     for (int i = 0; i < nentries; i++)
-        if (!entries[i].detached && entries[i].handle == h) return &entries[i];
+        if (entries[i].handle == h) return &entries[i];
     return NULL;
 }
 
@@ -409,9 +408,7 @@ static uint32_t load_entry(RsrcEntry *e) {
     return e->handle;
 }
 
-uint32_t rsrc_get(uint32_t type, int16_t id) {
-    RsrcEntry *e = find(type, id);
-    if (!e) { set_res_err(resNotFound); return 0; }
+static uint32_t handle_for_entry(RsrcEntry *e) {
     set_res_err(noErr);
     if (!res_load && !e->handle) {
         e->handle = mm_new_empty_handle();
@@ -421,27 +418,53 @@ uint32_t rsrc_get(uint32_t type, int16_t id) {
     return load_entry(e);
 }
 
+uint32_t rsrc_get(uint32_t type, int16_t id) {
+    RsrcEntry *e = find(type, id);
+    if (!e) { set_res_err(resNotFound); return 0; }
+    return handle_for_entry(e);
+}
+
 uint32_t rsrc_get_named(uint32_t type, uint32_t pname) {
     if (cur_ref >= 2) {
         for (int i = 0; i < nentries; i++)
-            if (!entries[i].detached && entries[i].file_ref == cur_ref && entries[i].type == type &&
-                pstr_eq_ci(pname, entries[i].name)) {
-                set_res_err(noErr);
-                return load_entry(&entries[i]);
-            }
+            if (entries[i].file_ref == cur_ref && entries[i].type == type &&
+                pstr_eq_ci(pname, entries[i].name))
+                return handle_for_entry(&entries[i]);
     }
     for (int i = 0; i < nentries; i++)
-        if (!entries[i].detached && !entries[i].system && entries[i].file_ref == 0 && entries[i].type == type &&
-            pstr_eq_ci(pname, entries[i].name)) {
-            set_res_err(noErr);
-            return load_entry(&entries[i]);
-        }
+        if (entries[i].file_ref >= 2 && entries[i].file_ref != cur_ref && entries[i].type == type &&
+            pstr_eq_ci(pname, entries[i].name))
+            return handle_for_entry(&entries[i]);
     for (int i = 0; i < nentries; i++)
-        if (!entries[i].detached && entries[i].system && entries[i].type == type &&
-            pstr_eq_ci(pname, entries[i].name)) {
-            set_res_err(noErr);
-            return load_entry(&entries[i]);
-        }
+        if (!entries[i].system && entries[i].file_ref == 0 && entries[i].type == type &&
+            pstr_eq_ci(pname, entries[i].name))
+            return handle_for_entry(&entries[i]);
+    for (int i = 0; i < nentries; i++)
+        if (entries[i].system && entries[i].type == type && pstr_eq_ci(pname, entries[i].name))
+            return handle_for_entry(&entries[i]);
+    set_res_err(resNotFound);
+    return 0;
+}
+
+static RsrcEntry *find_in_current(uint32_t type, int16_t id) {
+    if (cur_ref >= 2) return find_in_file(cur_ref, type, id);
+    for (int i = 0; i < nentries; i++)
+        if (entries[i].file_ref == 0 && entries[i].type == type && entries[i].id == id) return &entries[i];
+    return NULL;
+}
+
+uint32_t rsrc_get1(uint32_t type, int16_t id) {
+    RsrcEntry *e = find_in_current(type, id);
+    if (!e) { set_res_err(resNotFound); return 0; }
+    return handle_for_entry(e);
+}
+
+uint32_t rsrc_get1_named(uint32_t type, uint32_t pname) {
+    for (int i = 0; i < nentries; i++) {
+        int matches = cur_ref >= 2 ? entries[i].file_ref == cur_ref : entries[i].file_ref == 0;
+        if (matches && entries[i].type == type && pstr_eq_ci(pname, entries[i].name))
+            return handle_for_entry(&entries[i]);
+    }
     set_res_err(resNotFound);
     return 0;
 }
@@ -468,11 +491,23 @@ void t_GetResource(uint32_t op) {
     uint32_t type = pop_l();
     ret_l(rsrc_get(type, id));
 }
+void t_Get1Resource(uint32_t op) {
+    (void)op;
+    int16_t id = pop_w();
+    uint32_t type = pop_l();
+    ret_l(rsrc_get1(type, id));
+}
 void t_GetNamedResource(uint32_t op) {
     (void)op;
     uint32_t name = pop_l();
     uint32_t type = pop_l();
     ret_l(rsrc_get_named(type, name));
+}
+void t_Get1NamedResource(uint32_t op) {
+    (void)op;
+    uint32_t name = pop_l();
+    uint32_t type = pop_l();
+    ret_l(rsrc_get1_named(type, name));
 }
 void t_ReleaseResource(uint32_t op) {
     (void)op;
@@ -489,11 +524,6 @@ void t_DetachResource(uint32_t op) {
     uint32_t h = pop_l();
     RsrcEntry *e = find_handle(h);
     if (!e) { set_res_err(-192); return; }
-    sync_entry_from_handle(e);
-    if (e->file_ref) {
-        mark_dirty(e->file_ref);
-        e->detached = 1;
-    }
     e->handle = 0;
     if (h) mm_set_state(h, mm_get_state(h) & ~0x20);
     set_res_err(noErr);
@@ -526,7 +556,7 @@ void t_CountResources(uint32_t op) {
     uint32_t type = pop_l();
     int n = 0;
     for (int i = 0; i < nentries; i++) {
-        if (entries[i].detached || entries[i].type != type) continue;
+        if (entries[i].type != type) continue;
         if (cur_ref >= 2) { if (entries[i].file_ref == cur_ref) n++; }
         else if (entries[i].file_ref == 0) n++;
     }
@@ -538,7 +568,7 @@ void t_GetIndResource(uint32_t op) {
     uint32_t type = pop_l();
     int n = 0;
     for (int i = 0; i < nentries; i++) {
-        if (entries[i].detached || entries[i].type != type) continue;
+        if (entries[i].type != type) continue;
         if (cur_ref >= 2 && entries[i].file_ref != cur_ref) continue;
         if (cur_ref < 2 && entries[i].file_ref != 0) continue;
         if (++n == index) { ret_l(load_entry(&entries[i])); set_res_err(0); return; }
@@ -562,7 +592,7 @@ void t_CloseResFile(uint32_t op) {
     for (int i = 0; i < nentries;) {
         RsrcEntry *e = &entries[i];
         if (e->file_ref == ref) {
-            if (e->handle && !e->detached) {
+            if (e->handle) {
                 sync_entry_from_handle(e);
                 mm_dispose_handle(e->handle);
                 e->handle = 0;
@@ -604,14 +634,18 @@ void t_OpenResFile(uint32_t op) {
     host_mac_path(name, path, sizeof path);
     FILE *chk = fopen(path, "rb");
     if (!chk) {
-        /* First run: start with an empty preferences file so the game uses its defaults. */
-        if (!write_empty_resource_file(path)) {
-            set_res_err(fnfErr);
-            ret_w(0xFFFF);
+        set_res_err(fnfErr);
+        ret_w(0xFFFF);
+        return;
+    }
+    fclose(chk);
+    for (int i = 0; i < MAX_RESFILES; i++) {
+        if (resfiles[i].used && !_stricmp(resfiles[i].path, path)) {
+            cur_ref = resfiles[i].refnum;
+            set_res_err(noErr);
+            ret_w((uint16_t)cur_ref);
             return;
         }
-    } else {
-        fclose(chk);
     }
     int slot = -1;
     for (int i = 0; i < MAX_RESFILES; i++)
@@ -691,7 +725,7 @@ void t_AddResource(uint32_t op) {
     /* Replace an existing resource with the same type and ID in this file. */
     for (int i = 0; i < nentries;) {
         RsrcEntry *old = &entries[i];
-        if (!old->detached && old->file_ref == cur_ref && old->type == type && old->id == id) {
+        if (old->file_ref == cur_ref && old->type == type && old->id == id) {
             free_entry_data(old);
             entries[i] = entries[--nentries];
         } else {
@@ -728,9 +762,9 @@ void t_RmveResource(uint32_t op) {
 
 void rsrc_register(void) {
     TB(0xA9A0, t_GetResource);
-    TB(0xA81F, t_GetResource);
+    TB(0xA81F, t_Get1Resource);
     TB(0xA9A1, t_GetNamedResource);
-    TB(0xA820, t_GetNamedResource);
+    TB(0xA820, t_Get1NamedResource);
     TB(0xA9A3, t_ReleaseResource);
     TB(0xA992, t_DetachResource);
     TB(0xA9A2, t_LoadResource);
