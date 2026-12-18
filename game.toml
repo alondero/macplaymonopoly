@@ -1,0 +1,21 @@
+# Monopoly 2.1 for Macintosh (68020, Aztec C). Build with: python -m centris build .
+[game]
+name = "Monopoly"
+exe = "monopoly"
+data_dir = "MonopolyData"
+default_save = "Monopoly.save"
+
+[source]
+# Your own copy: the StuffIt archive holding the three installer floppy images.
+archive = "Monopoly_2.1.sit"
+# The game ships as a split installer, which the generic unpacker cannot follow.
+extract = "extract.py"
+
+[runtime]
+scale = 0                    # remembered UI scale, 2 on first run
+controls = "classic"
+backend = "win32"
+enhancements_menu = true
+screen_depth = 8             # the game insists on a 256-colour screen
+hooks = ["hooks.c"]
+init = "monopoly_init"
