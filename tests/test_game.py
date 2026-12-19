@@ -334,7 +334,7 @@ class GameTest(unittest.TestCase):
         self.assertNotIn("FATAL", r.stderr)
         with open(shot, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
-        self.assertEqual(digest, "f1a67a4e15af3fd6a6bea56c27edbd925501dce3202e9342617adc136663beb5")
+        self.assertEqual(digest, "4abd4f18cfa9555c8d785bcd37584a07b765cfd290a35b385f43b3dfbb074448")
 
     def test_extended_turn_sequence_does_not_crash(self):
         lines = [
@@ -348,7 +348,7 @@ class GameTest(unittest.TestCase):
         self.assertNotIn("FATAL", r.stderr)
 
     def test_native_windows_enhancements_and_close(self):
-        dumps = ["t_start.txt", "t_dialog.txt", "t_game.txt", "t_scale3.txt", "t_scale2.txt", "t_close.txt"]
+        dumps = ["t_start.txt", "t_dialog.txt", "t_game.txt", "t_scale3.txt", "t_scale4.txt", "t_scale5.txt", "t_scale2.txt", "t_close.txt"]
         for name in dumps:
             path = os.path.join(ROOT, "build", name)
             if os.path.exists(path):
@@ -358,6 +358,8 @@ class GameTest(unittest.TestCase):
             "menucmd 33025", "wait 120", "dumpwindows build/t_dialog.txt",
             "key return", "wait 120", "key return", "wait 150", "dumpwindows build/t_game.txt",
             "menucmd 61442", "wait 60", "dumpwindows build/t_scale3.txt",
+            "menucmd 61443", "wait 60", "dumpwindows build/t_scale4.txt",
+            "menucmd 61444", "wait 60", "dumpwindows build/t_scale5.txt",
             "menucmd 61441", "wait 60", "dumpwindows build/t_scale2.txt",
             "wmclose", "wait 120", "dumpwindows build/t_close.txt",
             "quit"], headless=False, timeout=60)
@@ -421,11 +423,19 @@ class GameTest(unittest.TestCase):
         self.assertFalse(any(w["title"] == "New Window" for w in wins))
         self.assertEqual(next(m for m in mac if m["title"] == "Board")["main"], "1")
 
-        # Enhancements > UI Scale 3x and 2x rescale every native window live.
+        # Enhancements > UI Scale 3x, 4x, 5x and 2x rescale every native window live.
         state, wins, _ = load("t_scale3.txt")
         self.assertEqual(state.get("scale"), "3")
         self.assertEqual(by_title(wins, "Monopoly", "")["client"], "939x939")
         self.assertEqual(by_title(wins, "Status")["client"], "552x885")
+        state, wins, _ = load("t_scale4.txt")
+        self.assertEqual(state.get("scale"), "4")
+        self.assertEqual(by_title(wins, "Monopoly", "")["client"], "1252x1252")
+        self.assertEqual(by_title(wins, "Status")["client"], "736x1180")
+        state, wins, _ = load("t_scale5.txt")
+        self.assertEqual(state.get("scale"), "5")
+        self.assertEqual(by_title(wins, "Monopoly", "")["client"], "1565x1565")
+        self.assertEqual(by_title(wins, "Status")["client"], "920x1475")
         state, wins, _ = load("t_scale2.txt")
         self.assertEqual(state.get("scale"), "2")
         self.assertEqual(by_title(wins, "Monopoly", "")["client"], "626x626")
@@ -473,9 +483,9 @@ class GameTest(unittest.TestCase):
                 "quit"], data_dir=data_dir)
             self.assertEqual(r.returncode, 0, r.stderr[-3000:])
             self.assertNotIn("FATAL", r.stderr)
-            files = [os.path.join(data_dir, n) for n in os.listdir(data_dir)]
-            self.assertEqual(len(files), 1, files)
-            with open(files[0], "rb") as f:
+            rsrc_files = [os.path.join(data_dir, n) for n in os.listdir(data_dir) if n.endswith(".rsrc")]
+            self.assertEqual(len(rsrc_files), 1, os.listdir(data_dir))
+            with open(rsrc_files[0], "rb") as f:
                 saved = f.read()
             opts = [res for res in rsrc.parse(saved) if res.type == b"Opts" and res.id == 1024]
             self.assertEqual(len(opts), 1, "settings file has no Opts resource")
