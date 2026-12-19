@@ -528,10 +528,49 @@ class GameTest(unittest.TestCase):
 
         import ctypes.wintypes as wt
 
-        user32 = ctypes.windll.user32
-        gdi32 = ctypes.windll.gdi32
-        user32.SetProcessDPIAware()
+        user32 = ctypes.WinDLL("user32")
+        gdi32 = ctypes.WinDLL("gdi32")
         wnd_enum_proc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+        user32.SetProcessDPIAware.argtypes = []
+        user32.SetProcessDPIAware.restype = wt.BOOL
+        user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wt.DWORD
+        user32.IsWindowVisible.argtypes = [wt.HWND]
+        user32.IsWindowVisible.restype = wt.BOOL
+        user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+        user32.GetWindowTextW.restype = ctypes.c_int
+        user32.EnumWindows.argtypes = [wnd_enum_proc, wt.LPARAM]
+        user32.EnumWindows.restype = wt.BOOL
+        user32.GetClientRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+        user32.GetClientRect.restype = wt.BOOL
+        user32.GetDC.argtypes = [wt.HWND]
+        user32.GetDC.restype = wt.HDC
+        user32.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
+        user32.ReleaseDC.restype = ctypes.c_int
+
+        gdi32.CreateCompatibleDC.argtypes = [wt.HDC]
+        gdi32.CreateCompatibleDC.restype = wt.HDC
+        gdi32.CreateCompatibleBitmap.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int]
+        gdi32.CreateCompatibleBitmap.restype = wt.HBITMAP
+        gdi32.SelectObject.argtypes = [wt.HDC, wt.HGDIOBJ]
+        gdi32.SelectObject.restype = wt.HGDIOBJ
+        gdi32.BitBlt.argtypes = [
+            wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            wt.HDC, ctypes.c_int, ctypes.c_int, wt.DWORD,
+        ]
+        gdi32.BitBlt.restype = wt.BOOL
+        gdi32.GetDIBits.argtypes = [
+            wt.HDC, wt.HBITMAP, wt.UINT, wt.UINT,
+            ctypes.c_void_p, ctypes.c_void_p, wt.UINT,
+        ]
+        gdi32.GetDIBits.restype = ctypes.c_int
+        gdi32.DeleteObject.argtypes = [wt.HGDIOBJ]
+        gdi32.DeleteObject.restype = wt.BOOL
+        gdi32.DeleteDC.argtypes = [wt.HDC]
+        gdi32.DeleteDC.restype = wt.BOOL
+
+        user32.SetProcessDPIAware()
 
         class BitmapInfoHeader(ctypes.Structure):
             _fields_ = [
@@ -554,6 +593,8 @@ class GameTest(unittest.TestCase):
             user32.EnumWindows(wnd_enum_proc(cb), 0)
             return found
 
+        # Capture via GetDC + BitBlt rather than PrintWindow: PrintWindow dispatches
+        # WM_PAINT/WM_PRINTCLIENT, which would force a repaint and mask missing host presentation.
         def capture_client(hwnd):
             rect = wt.RECT()
             if not user32.GetClientRect(hwnd, ctypes.byref(rect)):
@@ -562,26 +603,46 @@ class GameTest(unittest.TestCase):
             if w <= 0 or h <= 0:
                 return None
             hdc = user32.GetDC(hwnd)
-            memdc = gdi32.CreateCompatibleDC(hdc)
-            bmp = gdi32.CreateCompatibleBitmap(hdc, w, h)
-            old = gdi32.SelectObject(memdc, bmp)
-            gdi32.BitBlt(memdc, 0, 0, w, h, hdc, 0, 0, 0x00CC0020)
-            bmi = BitmapInfoHeader(
-                biSize=ctypes.sizeof(BitmapInfoHeader),
-                biWidth=w, biHeight=-h, biPlanes=1, biBitCount=24,
-            )
-            stride = ((w * 3 + 3) // 4) * 4
-            buf = ctypes.create_string_buffer(stride * h)
-            gdi32.GetDIBits(memdc, bmp, 0, h, buf, ctypes.byref(bmi), 0)
-            gdi32.SelectObject(memdc, old)
-            gdi32.DeleteObject(bmp)
-            gdi32.DeleteDC(memdc)
-            user32.ReleaseDC(hwnd, hdc)
-            return w, h, stride, buf.raw
+            if not hdc:
+                return None
+            memdc = None
+            bmp = None
+            old = None
+            try:
+                memdc = gdi32.CreateCompatibleDC(hdc)
+                if not memdc:
+                    return None
+                bmp = gdi32.CreateCompatibleBitmap(hdc, w, h)
+                if not bmp:
+                    return None
+                old = gdi32.SelectObject(memdc, bmp)
+                if not old:
+                    return None
+                if not gdi32.BitBlt(memdc, 0, 0, w, h, hdc, 0, 0, 0x00CC0020):
+                    return None
+                bmi = BitmapInfoHeader(
+                    biSize=ctypes.sizeof(BitmapInfoHeader),
+                    biWidth=w, biHeight=-h, biPlanes=1, biBitCount=24,
+                )
+                stride = ((w * 3 + 3) // 4) * 4
+                buf = ctypes.create_string_buffer(stride * h)
+                if gdi32.GetDIBits(memdc, bmp, 0, h, buf, ctypes.byref(bmi), 0) != h:
+                    return None
+                return w, h, stride, buf.raw
+            finally:
+                if old and memdc:
+                    gdi32.SelectObject(memdc, old)
+                if bmp:
+                    gdi32.DeleteObject(bmp)
+                if memdc:
+                    gdi32.DeleteDC(memdc)
+                user32.ReleaseDC(hwnd, hdc)
 
-        shot = os.path.join(ROOT, "build", "win32_anim_macfb.bmp")
-        dump = os.path.join(ROOT, "build", "win32_anim_wins.txt")
         with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "build"), prefix="win32-anim-") as tmp:
+            shot = os.path.join(tmp, "macfb.bmp")
+            dump = os.path.join(tmp, "wins.txt")
+            shot_rel = os.path.relpath(shot, ROOT).replace("\\", "/")
+            dump_rel = os.path.relpath(dump, ROOT).replace("\\", "/")
             script_path = os.path.join(tmp, "script.txt")
             data_dir = os.path.join(tmp, "data")
             os.makedirs(data_dir, exist_ok=True)
@@ -589,18 +650,16 @@ class GameTest(unittest.TestCase):
                 "wait 60", "click 270 176", "wait 120",
                 "menu 129 1", "wait 90", "key return", "wait 90", "key return", "wait 120",
             ]
-            for _ in range(4):
+            for _ in range(6):
                 lines += [
-                    "click 415 310", "wait 420", "key return", "wait 150",
-                    "dumpwindows build/win32_anim_wins.txt",
-                    "screenshot build/win32_anim_macfb.bmp", "wait 30",
+                    "click 415 310", "wait 360", "key return", "wait 120",
+                    f"dumpwindows {dump_rel}", f"screenshot {shot_rel}", "wait 20",
+                    "key return", "wait 120",
+                    f"dumpwindows {dump_rel}", f"screenshot {shot_rel}", "wait 20",
                 ]
             lines.append("quit")
             with open(script_path, "w") as f:
                 f.write("\n".join(lines) + "\n")
-            for p in (shot, dump):
-                if os.path.exists(p):
-                    os.remove(p)
 
             t0 = time.monotonic()
             game_started = False
@@ -617,7 +676,7 @@ class GameTest(unittest.TestCase):
                 cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             ) as proc:
                 try:
-                    while proc.poll() is None and time.monotonic() - t0 < 45:
+                    while proc.poll() is None and time.monotonic() - t0 < 60:
                         wins = enum_pid_windows(proc.pid)
                         titles = {t for _, t in wins if t}
                         if "Status" in titles:
@@ -650,7 +709,9 @@ class GameTest(unittest.TestCase):
                         if (buy_closed_wall is not None and board_after_buy_close is not None
                                 and status_after_buy_close is not None
                                 and os.path.exists(shot) and os.path.exists(dump)
+                                and os.path.getmtime(dump) >= buy_closed_wall
                                 and os.path.getmtime(shot) >= buy_closed_wall
+                                and os.path.getsize(dump) > 0
                                 and os.path.getsize(shot) >= 54):
                             with open(shot, "rb") as f:
                                 hdr = f.read(6)
@@ -665,46 +726,54 @@ class GameTest(unittest.TestCase):
                         except subprocess.TimeoutExpired:
                             proc.kill()
 
-        self.assertGreaterEqual(
-            len(status_roll_hashes), 5,
-            f"dice roll did not animate on Win32 Status window ({len(status_roll_hashes)} frames)",
-        )
-        self.assertGreaterEqual(
-            len(board_move_hashes), 3,
-            f"token movement did not animate on Win32 Monopoly window ({len(board_move_hashes)} frames)",
-        )
-        self.assertIsNotNone(buy_closed_mono, "no property Buy dialog completed during scripted turns")
-        self.assertIsNotNone(status_after_buy_close)
-        self.assertNotEqual(
-            status_after_buy_close, status_before_buy_close,
-            "Win32 Status window did not repaint after buying a property",
-        )
-        self.assertIsNotNone(board_after_buy_close)
-        self.assertTrue(os.path.exists(shot) and os.path.exists(dump), "Mac backing-store dump missing")
+            self.assertGreaterEqual(
+                len(status_roll_hashes), 5,
+                f"dice roll did not animate on Win32 Status window ({len(status_roll_hashes)} frames)",
+            )
+            self.assertGreaterEqual(
+                len(board_move_hashes), 3,
+                f"token movement did not animate on Win32 Monopoly window ({len(board_move_hashes)} frames)",
+            )
+            self.assertIsNotNone(buy_closed_mono, "no property Buy dialog completed during scripted turns")
+            self.assertIsNotNone(status_after_buy_close)
+            self.assertNotEqual(
+                status_after_buy_close, status_before_buy_close,
+                "Win32 Status window did not repaint after buying a property",
+            )
+            self.assertIsNotNone(board_after_buy_close)
+            self.assertTrue(os.path.exists(shot) and os.path.exists(dump), "Mac backing-store dump missing")
 
-        # Verify the Win32 Monopoly window matches the Mac backing store across the Title Deed
-        # ownership line (where '-- $XX --' updates to 'Owned by Player N').
-        bw, bh, bstride, braw = board_after_buy_close
-        _, _, mac_wins = parse_windows_dump(dump)
-        board_mac = next(m for m in mac_wins if m["title"] == "Board")
-        board_x0, board_y0, board_x1, _ = (int(v) for v in board_mac["content"].split(","))
-        scale = bw // (board_x1 - board_x0)
-        self.assertGreaterEqual(scale, 1)
-        mw, mh, mpx = read_bmp(shot)
-        mstride = ((mw * 3 + 3) // 4) * 4
-        mismatches = 0
-        for y in range(215, 255):
-            for x in range(80, 235):
-                mo = (mh - 1 - (board_y0 + y)) * mstride + (board_x0 + x) * 3
-                mb, mg, mr = mpx[mo], mpx[mo + 1], mpx[mo + 2]
-                wo = (y * scale) * bstride + (x * scale) * 3
-                wb, wg, wr = braw[wo], braw[wo + 1], braw[wo + 2]
-                if (wb, wg, wr) != (mb, mg, mr):
-                    mismatches += 1
-        self.assertEqual(
-            mismatches, 0,
-            f"Win32 Monopoly Title Deed differs from Mac backing store by {mismatches} pixels after purchase",
-        )
+            # Verify the Win32 Monopoly window matches the Mac backing store across the Title Deed
+            # ownership line (where '-- $XX --' updates to 'Owned by Player N').
+            bw, bh, bstride, braw = board_after_buy_close
+            _, _, mac_wins = parse_windows_dump(dump)
+            board_mac = next(m for m in mac_wins if m["title"] == "Board")
+            board_x0, board_y0, board_x1, board_y1 = (int(v) for v in board_mac["content"].split(","))
+            board_w, board_h = board_x1 - board_x0, board_y1 - board_y0
+            self.assertGreater(board_w, 0)
+            self.assertGreater(board_h, 0)
+            self.assertEqual(bw % board_w, 0, f"unexpected Win32 board width {bw} for Mac width {board_w}")
+            scale = bw // board_w
+            self.assertGreaterEqual(scale, 1)
+            self.assertGreaterEqual(bh, 255 * scale)
+            self.assertGreaterEqual(bw, 235 * scale)
+            mw, mh, mpx = read_bmp(shot)
+            self.assertLessEqual(board_x0 + 235, mw)
+            self.assertLessEqual(board_y0 + 255, mh)
+            mstride = ((mw * 3 + 3) // 4) * 4
+            mismatches = 0
+            for y in range(215, 255):
+                for x in range(80, 235):
+                    mo = (mh - 1 - (board_y0 + y)) * mstride + (board_x0 + x) * 3
+                    mb, mg, mr = mpx[mo], mpx[mo + 1], mpx[mo + 2]
+                    wo = (y * scale) * bstride + (x * scale) * 3
+                    wb, wg, wr = braw[wo], braw[wo + 1], braw[wo + 2]
+                    if (wb, wg, wr) != (mb, mg, mr):
+                        mismatches += 1
+            self.assertEqual(
+                mismatches, 0,
+                f"Win32 Monopoly Title Deed differs from Mac backing store by {mismatches} pixels after purchase",
+            )
 
     def test_game_opens_no_console_window(self):
         with open(EXE, "rb") as f:
