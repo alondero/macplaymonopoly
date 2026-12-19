@@ -2,10 +2,13 @@
 
     python -m unittest discover -s tests -v            (everything, from the repository root)
 """
+import ctypes
 import hashlib
 import os
 import struct
+import subprocess
 import tempfile
+import time
 import unittest
 
 import extract as game_extract
@@ -187,13 +190,13 @@ class GameTest(unittest.TestCase):
         self.assertIn(b"\xcc\xff\xcc", colours, "board light-green background is missing")
         for name, bgr in (
             ("orange", b"\x00\x66\xff"),
-            ("yellow", b"\x00\xff\xff"),
-            ("red", b"\x33\x00\xff"),
-            ("green", b"\x33\x99\x00"),
-            ("dark magenta", b"\x33\x00\x99"),
-            ("light blue", b"\xff\xcc\x99"),
-            ("navy", b"\x66\x33\x00"),
-            ("purple", b"\x33\x00\x33"),
+            ("yellow", b"\x00\xe6\xff"),
+            ("red", b"\x10\x00\xff"),
+            ("green", b"\x4a\xaa\x00"),
+            ("dark magenta", b"\x4b\x00\x99"),
+            ("light blue", b"\xed\xd7\x87"),
+            ("navy", b"\x7b\x30\x00"),
+            ("purple", b"\x47\x00\x34"),
         ):
             self.assertIn(bgr, colours, f"{name} property colour is missing from the board")
 
@@ -331,7 +334,7 @@ class GameTest(unittest.TestCase):
         self.assertNotIn("FATAL", r.stderr)
         with open(shot, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
-        self.assertEqual(digest, "81cf8585937cec1b307120ab820feec8c58c10b7a5081f134041667b86fe3125")
+        self.assertEqual(digest, "f1a67a4e15af3fd6a6bea56c27edbd925501dce3202e9342617adc136663beb5")
 
     def test_extended_turn_sequence_does_not_crash(self):
         lines = [
@@ -518,6 +521,259 @@ class GameTest(unittest.TestCase):
         r = run_script("memory_script.txt", ["wait 120", "quit"], extra_args=("--trace-traps",))
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         self.assertNotIn("Out of memory!", r.stderr)
+
+    def test_windowed_animations_and_purchase_present_live(self):
+        if os.name != "nt":
+            self.skipTest("Win32 live-window presentation check only runs on Windows")
+
+        import ctypes.wintypes as wt
+
+        user32 = ctypes.WinDLL("user32")
+        gdi32 = ctypes.WinDLL("gdi32")
+        wnd_enum_proc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+        user32.SetProcessDPIAware.argtypes = []
+        user32.SetProcessDPIAware.restype = wt.BOOL
+        user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wt.DWORD
+        user32.IsWindowVisible.argtypes = [wt.HWND]
+        user32.IsWindowVisible.restype = wt.BOOL
+        user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+        user32.GetWindowTextW.restype = ctypes.c_int
+        user32.EnumWindows.argtypes = [wnd_enum_proc, wt.LPARAM]
+        user32.EnumWindows.restype = wt.BOOL
+        user32.GetClientRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+        user32.GetClientRect.restype = wt.BOOL
+        user32.GetDC.argtypes = [wt.HWND]
+        user32.GetDC.restype = wt.HDC
+        user32.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
+        user32.ReleaseDC.restype = ctypes.c_int
+
+        gdi32.CreateCompatibleDC.argtypes = [wt.HDC]
+        gdi32.CreateCompatibleDC.restype = wt.HDC
+        gdi32.CreateCompatibleBitmap.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int]
+        gdi32.CreateCompatibleBitmap.restype = wt.HBITMAP
+        gdi32.SelectObject.argtypes = [wt.HDC, wt.HGDIOBJ]
+        gdi32.SelectObject.restype = wt.HGDIOBJ
+        gdi32.BitBlt.argtypes = [
+            wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            wt.HDC, ctypes.c_int, ctypes.c_int, wt.DWORD,
+        ]
+        gdi32.BitBlt.restype = wt.BOOL
+        gdi32.GetDIBits.argtypes = [
+            wt.HDC, wt.HBITMAP, wt.UINT, wt.UINT,
+            ctypes.c_void_p, ctypes.c_void_p, wt.UINT,
+        ]
+        gdi32.GetDIBits.restype = ctypes.c_int
+        gdi32.DeleteObject.argtypes = [wt.HGDIOBJ]
+        gdi32.DeleteObject.restype = wt.BOOL
+        gdi32.DeleteDC.argtypes = [wt.HDC]
+        gdi32.DeleteDC.restype = wt.BOOL
+
+        user32.SetProcessDPIAware()
+
+        class BitmapInfoHeader(ctypes.Structure):
+            _fields_ = [
+                ("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG),
+                ("biPlanes", wt.WORD), ("biBitCount", wt.WORD), ("biCompression", wt.DWORD),
+                ("biSizeImage", wt.DWORD), ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG),
+                ("biClrUsed", wt.DWORD), ("biClrImportant", wt.DWORD),
+            ]
+
+        def enum_pid_windows(pid):
+            found = []
+            def cb(hwnd, _lparam):
+                p = wt.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+                if p.value == pid and user32.IsWindowVisible(hwnd):
+                    buf = ctypes.create_unicode_buffer(256)
+                    user32.GetWindowTextW(hwnd, buf, 256)
+                    found.append((hwnd, buf.value))
+                return True
+            user32.EnumWindows(wnd_enum_proc(cb), 0)
+            return found
+
+        # Capture via GetDC + BitBlt rather than PrintWindow: PrintWindow dispatches
+        # WM_PAINT/WM_PRINTCLIENT, which would force a repaint and mask missing host presentation.
+        def capture_client(hwnd):
+            rect = wt.RECT()
+            if not user32.GetClientRect(hwnd, ctypes.byref(rect)):
+                return None
+            w, h = rect.right - rect.left, rect.bottom - rect.top
+            if w <= 0 or h <= 0:
+                return None
+            hdc = user32.GetDC(hwnd)
+            if not hdc:
+                return None
+            memdc = None
+            bmp = None
+            old = None
+            try:
+                memdc = gdi32.CreateCompatibleDC(hdc)
+                if not memdc:
+                    return None
+                bmp = gdi32.CreateCompatibleBitmap(hdc, w, h)
+                if not bmp:
+                    return None
+                old = gdi32.SelectObject(memdc, bmp)
+                if not old:
+                    return None
+                if not gdi32.BitBlt(memdc, 0, 0, w, h, hdc, 0, 0, 0x00CC0020):
+                    return None
+                bmi = BitmapInfoHeader(
+                    biSize=ctypes.sizeof(BitmapInfoHeader),
+                    biWidth=w, biHeight=-h, biPlanes=1, biBitCount=24,
+                )
+                stride = ((w * 3 + 3) // 4) * 4
+                buf = ctypes.create_string_buffer(stride * h)
+                if gdi32.GetDIBits(memdc, bmp, 0, h, buf, ctypes.byref(bmi), 0) != h:
+                    return None
+                return w, h, stride, buf.raw
+            finally:
+                if old and memdc:
+                    gdi32.SelectObject(memdc, old)
+                if bmp:
+                    gdi32.DeleteObject(bmp)
+                if memdc:
+                    gdi32.DeleteDC(memdc)
+                user32.ReleaseDC(hwnd, hdc)
+
+        with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "build"), prefix="win32-anim-") as tmp:
+            shot = os.path.join(tmp, "macfb.bmp")
+            dump = os.path.join(tmp, "wins.txt")
+            shot_rel = os.path.relpath(shot, ROOT).replace("\\", "/")
+            dump_rel = os.path.relpath(dump, ROOT).replace("\\", "/")
+            script_path = os.path.join(tmp, "script.txt")
+            data_dir = os.path.join(tmp, "data")
+            os.makedirs(data_dir, exist_ok=True)
+            lines = [
+                "wait 60", "click 270 176", "wait 120",
+                "menu 129 1", "wait 90", "key return", "wait 90", "key return", "wait 120",
+            ]
+            for _ in range(6):
+                lines += [
+                    "click 415 310", "wait 360", "key return", "wait 120",
+                    f"dumpwindows {dump_rel}", f"screenshot {shot_rel}", "wait 20",
+                    "key return", "wait 120",
+                    f"dumpwindows {dump_rel}", f"screenshot {shot_rel}", "wait 20",
+                ]
+            lines.append("quit")
+            with open(script_path, "w") as f:
+                f.write("\n".join(lines) + "\n")
+
+            t0 = time.monotonic()
+            game_started = False
+            buy_open = False
+            buy_closed_mono = None
+            buy_closed_wall = None
+            status_roll_hashes = set()
+            board_move_hashes = set()
+            status_before_buy_close = None
+            status_after_buy_close = None
+            board_after_buy_close = None
+            with subprocess.Popen(
+                [EXE, "--script", script_path, "--data-dir", data_dir],
+                cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            ) as proc:
+                try:
+                    while proc.poll() is None and time.monotonic() - t0 < 60:
+                        wins = enum_pid_windows(proc.pid)
+                        titles = {t for _, t in wins if t}
+                        if "Status" in titles:
+                            game_started = True
+                        if "Buy" in titles:
+                            buy_open = True
+                        elif buy_open and buy_closed_mono is None:
+                            buy_closed_mono = time.monotonic()
+                            buy_closed_wall = time.time()
+                        for hwnd, title in wins:
+                            if title not in ("Monopoly", "Status"):
+                                continue
+                            cap = capture_client(hwnd)
+                            if cap is None:
+                                continue
+                            w, h, stride, raw = cap
+                            hsh = hashlib.md5(raw).hexdigest()
+                            if game_started and not buy_open:
+                                if title == "Status":
+                                    status_roll_hashes.add(hsh)
+                                elif title == "Monopoly":
+                                    board_move_hashes.add(hsh)
+                            if buy_open and buy_closed_mono is None and title == "Status":
+                                status_before_buy_close = hsh
+                            if buy_closed_mono is not None and time.monotonic() - buy_closed_mono >= 1.0:
+                                if title == "Status":
+                                    status_after_buy_close = hsh
+                                elif title == "Monopoly":
+                                    board_after_buy_close = (w, h, stride, raw)
+                        if (buy_closed_wall is not None and board_after_buy_close is not None
+                                and status_after_buy_close is not None
+                                and os.path.exists(shot) and os.path.exists(dump)
+                                and os.path.getmtime(dump) >= buy_closed_wall
+                                and os.path.getmtime(shot) >= buy_closed_wall
+                                and os.path.getsize(dump) > 0
+                                and os.path.getsize(shot) >= 54):
+                            with open(shot, "rb") as f:
+                                hdr = f.read(6)
+                            if len(hdr) == 6 and os.path.getsize(shot) >= struct.unpack_from("<I", hdr, 2)[0]:
+                                break
+                        time.sleep(0.03)
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+
+            self.assertGreaterEqual(
+                len(status_roll_hashes), 5,
+                f"dice roll did not animate on Win32 Status window ({len(status_roll_hashes)} frames)",
+            )
+            self.assertGreaterEqual(
+                len(board_move_hashes), 3,
+                f"token movement did not animate on Win32 Monopoly window ({len(board_move_hashes)} frames)",
+            )
+            self.assertIsNotNone(buy_closed_mono, "no property Buy dialog completed during scripted turns")
+            self.assertIsNotNone(status_after_buy_close)
+            self.assertNotEqual(
+                status_after_buy_close, status_before_buy_close,
+                "Win32 Status window did not repaint after buying a property",
+            )
+            self.assertIsNotNone(board_after_buy_close)
+            self.assertTrue(os.path.exists(shot) and os.path.exists(dump), "Mac backing-store dump missing")
+
+            # Verify the Win32 Monopoly window matches the Mac backing store across the Title Deed
+            # ownership line (where '-- $XX --' updates to 'Owned by Player N').
+            bw, bh, bstride, braw = board_after_buy_close
+            _, _, mac_wins = parse_windows_dump(dump)
+            board_mac = next(m for m in mac_wins if m["title"] == "Board")
+            board_x0, board_y0, board_x1, board_y1 = (int(v) for v in board_mac["content"].split(","))
+            board_w, board_h = board_x1 - board_x0, board_y1 - board_y0
+            self.assertGreater(board_w, 0)
+            self.assertGreater(board_h, 0)
+            self.assertEqual(bw % board_w, 0, f"unexpected Win32 board width {bw} for Mac width {board_w}")
+            scale = bw // board_w
+            self.assertGreaterEqual(scale, 1)
+            self.assertGreaterEqual(bh, 255 * scale)
+            self.assertGreaterEqual(bw, 235 * scale)
+            mw, mh, mpx = read_bmp(shot)
+            self.assertLessEqual(board_x0 + 235, mw)
+            self.assertLessEqual(board_y0 + 255, mh)
+            mstride = ((mw * 3 + 3) // 4) * 4
+            mismatches = 0
+            for y in range(215, 255):
+                for x in range(80, 235):
+                    mo = (mh - 1 - (board_y0 + y)) * mstride + (board_x0 + x) * 3
+                    mb, mg, mr = mpx[mo], mpx[mo + 1], mpx[mo + 2]
+                    wo = (y * scale) * bstride + (x * scale) * 3
+                    wb, wg, wr = braw[wo], braw[wo + 1], braw[wo + 2]
+                    if (wb, wg, wr) != (mb, mg, mr):
+                        mismatches += 1
+            self.assertEqual(
+                mismatches, 0,
+                f"Win32 Monopoly Title Deed differs from Mac backing store by {mismatches} pixels after purchase",
+            )
 
     def test_game_opens_no_console_window(self):
         with open(EXE, "rb") as f:
