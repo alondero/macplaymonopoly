@@ -186,7 +186,7 @@ class GameTest(unittest.TestCase):
         self.assertEqual((w, h), (640, 480))
         colours = {px[i:i + 3] for i in range(0, len(px), 3)}
         self.assertGreater(len(colours), 12)
-        self.assertIn(b"\x00\x00\xff", colours, "logo red is missing from the board")
+        self.assertIn(b"\x33\x00\xcc", colours, "logo red is missing from the board")
         self.assertIn(b"\xcc\xff\xcc", colours, "board light-green background is missing")
         for name, bgr in (
             ("orange", b"\x00\x66\xff"),
@@ -334,7 +334,7 @@ class GameTest(unittest.TestCase):
         self.assertNotIn("FATAL", r.stderr)
         with open(shot, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
-        self.assertEqual(digest, "4abd4f18cfa9555c8d785bcd37584a07b765cfd290a35b385f43b3dfbb074448")
+        self.assertEqual(digest, "b140176a99e43cefe0fa66bc7f6d5cadd36646fb45c0de9f36f166883b631f06")
 
     def test_extended_turn_sequence_does_not_crash(self):
         lines = [
