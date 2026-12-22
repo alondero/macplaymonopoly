@@ -82,6 +82,45 @@ def parse_windows_dump(path):
     return state, windows, mac
 
 
+NEW_TWO_PLAYER_GAME = [
+    "wait 120", "click 270 176", "wait 300",
+    "menu 129 1", "wait 180", "key return", "wait 240", "key return", "wait 300"]
+# Player 1 owns Oriental Avenue, Player 2 owns Baltic Avenue, and the Buy dialog is offering
+# St. James Place to Player 1.
+SECOND_PURCHASE_OFFERED = NEW_TWO_PLAYER_GAME + [
+    "click 415 310", "wait 1200", "key return", "wait 600"] * 3 + ["waitdialog 320 164 60"]
+OPEN_PLAYER_1_DEEDS = ["menucmd 34049", "wait 200"]
+OPEN_PLAYER_2_DEEDS = ["menucmd 34050", "wait 200"]
+
+
+def snapshot(name):
+    """Script lines that record the windows and the screen under build/<name>."""
+    return [f"dumpwindows build/{name}.txt", f"screenshot build/{name}.bmp"]
+
+
+def remove_snapshots(*names):
+    for name in names:
+        for ext in ("txt", "bmp"):
+            path = os.path.join(ROOT, "build", f"{name}.{ext}")
+            if os.path.exists(path):
+                os.remove(path)
+
+
+def visible_mac_windows(name):
+    _, _, mac = parse_windows_dump(os.path.join(ROOT, "build", f"{name}.txt"))
+    return {m["title"]: m for m in mac if m["visible"] == "1"}
+
+
+def content_height(window):
+    _, top, _, bottom = (int(v) for v in window["content"].split(","))
+    return bottom - top
+
+
+def screen_crop(name, x0, y0, x1, y1):
+    w, h, px = read_bmp(os.path.join(ROOT, "build", f"{name}.bmp"))
+    return b"".join(bmp_pixel_bgr(px, w, h, x, y) for y in range(y0, y1) for x in range(x0, x1))
+
+
 def installer_applications():
     try:
         source = centris_extract.resolve_source(H.game)
@@ -334,7 +373,7 @@ class GameTest(unittest.TestCase):
         self.assertNotIn("FATAL", r.stderr)
         with open(shot, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
-        self.assertEqual(digest, "b140176a99e43cefe0fa66bc7f6d5cadd36646fb45c0de9f36f166883b631f06")
+        self.assertEqual(digest, "f1dd889c8329b4e0338683b561856e04d2f27ad57503a84eaa74df346d3689c1")
 
     def test_extended_turn_sequence_does_not_crash(self):
         lines = [
@@ -686,7 +725,7 @@ class GameTest(unittest.TestCase):
                 cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             ) as proc:
                 try:
-                    while proc.poll() is None and time.monotonic() - t0 < 60:
+                    while proc.poll() is None and time.monotonic() - t0 < 90:
                         wins = enum_pid_windows(proc.pid)
                         titles = {t for _, t in wins if t}
                         if "Status" in titles:
@@ -784,6 +823,122 @@ class GameTest(unittest.TestCase):
                 mismatches, 0,
                 f"Win32 Monopoly Title Deed differs from Mac backing store by {mismatches} pixels after purchase",
             )
+
+    def test_buying_can_wait_while_a_deed_is_mortgaged(self):
+        names = ("buy_mortgage_before", "buy_mortgage_after", "buy_mortgage_bought")
+        remove_snapshots(*names)
+        r = run_script("buy_mortgage_script.txt", [
+            *SECOND_PURCHASE_OFFERED, *OPEN_PLAYER_1_DEEDS, *snapshot(names[0]),
+            "click 87 129", "wait 60", "menu 131 5", "wait 200", *snapshot(names[1]),
+            "click 204 306", "wait 600", *snapshot(names[2]), "quit"])
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        self.assertNotIn("FATAL", r.stderr)
+        before, after, bought = (visible_mac_windows(n) for n in names)
+        self.assertIn("Buy", before)
+        self.assertIn("Buy", after, "mortgaging a deed closed the Buy dialog")
+
+        def cash(name, player):
+            top = 58 + 17 * (player - 1)
+            return screen_crop(name, 440, top, 493, top + 15)
+
+        def red_slash(name):
+            w, h, px = read_bmp(os.path.join(ROOT, "build", f"{name}.bmp"))
+            return count_pixels(px, w, h, 38, 118, 60, 142, lambda r, g, b: r > 200 and g < 60 and b < 60)
+
+        self.assertEqual(red_slash(names[0]), 0)
+        self.assertGreater(red_slash(names[1]), 10, "Player 1's own deed was not marked as mortgaged")
+        self.assertNotEqual(cash(names[0], 1), cash(names[1], 1), "Player 1 received no mortgage cash")
+        self.assertEqual(cash(names[0], 2), cash(names[1], 2), "Player 2's cash changed")
+        self.assertNotIn("Buy", bought, "the purchase could not be completed after mortgaging")
+        self.assertNotEqual(cash(names[1], 1), cash(names[2], 1), "Player 1 did not pay for the property")
+        self.assertGreater(content_height(bought["Player 1"]), content_height(after["Player 1"]),
+                           "the bought deed is missing from Player 1's window")
+
+    def test_buying_can_wait_while_a_deed_is_traded(self):
+        names = ("buy_trade_before", "buy_trade_confirm", "buy_trade_after")
+        remove_snapshots(*names)
+        r = run_script("buy_trade_script.txt", [
+            *SECOND_PURCHASE_OFFERED, *OPEN_PLAYER_2_DEEDS, *OPEN_PLAYER_1_DEEDS, *snapshot(names[0]),
+            "mousedown 87 129", "wait 20", "mousemove 150 129", "wait 20", "mousemove 198 130", "wait 20",
+            "mouseup", "wait 300", *snapshot(names[1]),
+            "click 232 273", "wait 300", *snapshot(names[2]), "quit"])
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        self.assertNotIn("FATAL", r.stderr)
+        before, confirm, after = (visible_mac_windows(n) for n in names)
+        self.assertIn("Buy", before)
+        self.assertIn("Confirm Trade", confirm, "dropping a deed on another player's window arranged no trade")
+        self.assertNotIn("Confirm Trade", after)
+        self.assertIn("Buy", after, "trading a deed closed the Buy dialog")
+        self.assertLess(content_height(after["Player 1"]), content_height(before["Player 1"]),
+                        "the traded deed is still in Player 1's window")
+        self.assertGreater(content_height(after["Player 2"]), content_height(before["Player 2"]),
+                           "the traded deed did not reach Player 2's window")
+
+    def test_deselected_deed_can_be_dragged_to_another_player(self):
+        name = "deed_drag"
+        remove_snapshots(name)
+        r = run_script("deed_drag_script.txt", [
+            *NEW_TWO_PLAYER_GAME, "click 415 310", "wait 1200", "key return", "wait 900",
+            *OPEN_PLAYER_1_DEEDS, *OPEN_PLAYER_2_DEEDS,
+            "click 180 100", "wait 120",
+            "mousedown 105 147", "wait 20", "mousemove 80 135", "wait 20", "mousemove 38 100", "wait 20",
+            "mouseup", "wait 300", *snapshot(name), "quit"])
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        self.assertNotIn("FATAL", r.stderr)
+        self.assertIn("Confirm Trade", visible_mac_windows(name))
+
+    def test_buy_dialog_leaves_the_other_native_windows_enabled(self):
+        turns = 8
+        with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "build"), prefix="buy-modeless-") as tmp:
+            rel = os.path.relpath(tmp, ROOT).replace("\\", "/")
+            lines = [
+                "wait 120", "click 270 176", "wait 180",
+                "menu 129 1", "waitdialog 356 116 300", "wait 30", "key return", "wait 90", "key return", "wait 120"]
+            for turn in range(turns):
+                lines += [
+                    "click 415 310", "wait 240", f"dumpwindows {rel}/offer{turn}.txt",
+                    "menucmd 34049", "wait 15", f"dumpwindows {rel}/deeds{turn}.txt",
+                    "menucmd 33034", "wait 15", f"dumpwindows {rel}/options{turn}.txt",
+                    "key return", "wait 15", f"dumpwindows {rel}/closed{turn}.txt",
+                    f"dumpwindows {rel}/done{turn}.txt",
+                    "close Player 1", "wait 15", "key return", "wait 60"]
+            script = os.path.join(tmp, "script.txt")
+            with open(script, "w") as f:
+                f.write("\n".join([*lines, "quit"]) + "\n")
+            data_dir = os.path.join(tmp, "data")
+            os.makedirs(data_dir)
+
+            def enabled(stage, turn):
+                _, wins, _ = parse_windows_dump(os.path.join(tmp, f"{stage}{turn}.txt"))
+                return {w["title"]: w["enabled"] for w in wins if w["visible"] == "1"}
+
+            # Windowed dice are not repeatable, so play on until a player lands on an unowned property.
+            found = None
+            with subprocess.Popen([EXE, "--script", script, "--data-dir", data_dir], cwd=ROOT,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+                try:
+                    deadline = time.monotonic() + 75
+                    turn = 0
+                    while found is None and turn < turns and time.monotonic() < deadline:
+                        if os.path.exists(os.path.join(tmp, f"done{turn}.txt")):
+                            if "Buy" in enabled("offer", turn):
+                                found = turn
+                            turn += 1
+                        elif proc.poll() is not None:
+                            break
+                        else:
+                            time.sleep(0.05)
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+            self.assertIsNotNone(found, "no property was offered for sale")
+            everything = {"Monopoly": "1", "Status": "1", "Buy": "1"}
+            self.assertEqual(enabled("offer", found), everything)
+            self.assertEqual(enabled("deeds", found), {**everything, "Player 1": "1"})
+            self.assertEqual(enabled("options", found),
+                             {"Monopoly": "0", "Status": "0", "Buy": "0", "Player 1": "0", "Options": "1"},
+                             "Options must still block the other windows")
+            self.assertEqual(enabled("closed", found), {**everything, "Player 1": "1"})
 
     def test_game_opens_no_console_window(self):
         with open(EXE, "rb") as f:

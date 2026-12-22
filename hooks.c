@@ -49,8 +49,67 @@ static int main_window_rank(uint32_t w) {
     return go_away ? 2 : 3;
 }
 
+/* The game runs New Player, Options and similar dialogs through ModalDialog, and those block its
+ * other windows. Buy, Jail, Auction and Confirm Trade are served by the main event loop, which
+ * passes every event to IsDialogEvent, so that the player can raise cash by mortgaging or trading
+ * before answering. Both kinds have ordinary window frames; the call in use tells them apart. */
+void t_ModalDialog(uint32_t op);
+void t_IsDialogEvent(uint32_t op);
+
+static void set_dialogs_block(int block) {
+    if (wm_all_dialogs_modal == block) return;
+    wm_all_dialogs_modal = block;
+    wm_redraw_all();
+}
+
+static void modal_dialog(uint32_t op) {
+    set_dialogs_block(1);
+    t_ModalDialog(op);
+}
+
+static void is_dialog_event(uint32_t op) {
+    set_dialogs_block(0);
+    t_IsDialogEvent(op);
+}
+
+/* Operating system queues: a header (flags, first, last) and elements that start with a link to
+ * the next one. The game keeps the selected deeds in one, and mortgages and trades from it. */
+#define Q_HEAD 2
+#define Q_TAIL 6
+#define Q_ERR 0xFFFFFFFFu
+
+static void enqueue(uint32_t op) {
+    (void)op;
+    uint32_t element = A(0), queue = A(1), tail = RD32(queue + Q_TAIL);
+    WR32(element, 0);
+    WR32(tail ? tail : queue + Q_HEAD, element);
+    WR32(queue + Q_TAIL, element);
+    D(0) = 0;
+}
+
+/* The removed element keeps its link: the game follows it to the next selected deed. */
+static void dequeue(uint32_t op) {
+    (void)op;
+    uint32_t element = A(0), queue = A(1), previous = 0;
+    uint32_t at = RD32(queue + Q_HEAD);
+    while (at && at != element) {
+        previous = at;
+        at = RD32(at);
+    }
+    if (!at) {
+        D(0) = Q_ERR;
+        return;
+    }
+    WR32(previous ? previous : queue + Q_HEAD, RD32(element));
+    if (RD32(queue + Q_TAIL) == element) WR32(queue + Q_TAIL, previous);
+    D(0) = 0;
+}
+
 void monopoly_init(void) {
     rt_resolve_hook = resolve_call;
     wm_main_rank_hook = main_window_rank;
-    wm_all_dialogs_modal = 1;
+    trap_register(0xA991, modal_dialog);
+    trap_register(0xA97F, is_dialog_event);
+    trap_register(0xA96F, enqueue);
+    trap_register(0xA96E, dequeue);
 }
