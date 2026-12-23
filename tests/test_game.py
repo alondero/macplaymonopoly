@@ -85,10 +85,18 @@ def parse_windows_dump(path):
 NEW_TWO_PLAYER_GAME = [
     "wait 120", "click 270 176", "wait 300",
     "menu 129 1", "wait 180", "key return", "wait 240", "key return", "wait 300"]
-# Player 1 owns Oriental Avenue, Player 2 owns Baltic Avenue, and the Buy dialog is offering
-# St. James Place to Player 1.
-SECOND_PURCHASE_OFFERED = NEW_TWO_PLAYER_GAME + [
-    "click 415 310", "wait 1200", "key return", "wait 600"] * 3 + ["waitdialog 320 164 60"]
+# The deterministic roll sequence after New Player: Player 1 buys Vermont Avenue and St. James
+# Place, and Player 2 buys Kentucky Avenue.
+PLAYER_DEEDS_BOUGHT = [
+    "click 415 310", "wait 1800", "key return", "wait 900",   # Player 1 buys Vermont Ave.
+    "click 415 310", "wait 1800",                             # Player 2 lands elsewhere
+    "click 415 310", "wait 1800", "key return", "wait 900",   # Player 1 buys St. James Place
+    "click 415 310", "wait 1800", "key return", "wait 900",   # Player 2 buys Kentucky Ave.
+]
+# Player 1 now owns two deeds, Player 2 owns one, and the Buy dialog is offering Illinois Avenue
+# to Player 1.
+SECOND_PURCHASE_OFFERED = NEW_TWO_PLAYER_GAME + PLAYER_DEEDS_BOUGHT + [
+    "click 415 310", "wait 1800", "waitdialog 320 164 60"]
 OPEN_PLAYER_1_DEEDS = ["menucmd 34049", "wait 200"]
 OPEN_PLAYER_2_DEEDS = ["menucmd 34050", "wait 200"]
 
@@ -310,12 +318,10 @@ class GameTest(unittest.TestCase):
             if os.path.exists(path):
                 os.remove(path)
         r = run_script("status_deeds_script.txt", [
-            "wait 120", "click 270 176", "wait 300",
-            "menu 129 1", "wait 180", "key return", "wait 240", "key return", "wait 300",
+            *NEW_TWO_PLAYER_GAME,
             "screenshot build/status_icons.bmp",
-            "click 415 310", "wait 1000",
-            "key return", "wait 500",
-            "menucmd 34050", "wait 240",
+            *PLAYER_DEEDS_BOUGHT,
+            *OPEN_PLAYER_2_DEEDS,
             "screenshot build/deed_window.bmp", "quit"])
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         self.assertNotIn("FATAL", r.stderr)
@@ -340,17 +346,17 @@ class GameTest(unittest.TestCase):
 
         w, h, deed_px = read_bmp(deed_shot)
         self.assertEqual((w, h), (640, 480))
-        # After buying Baltic Avenue, Player 2's deed row is a small card icon followed by
+        # After buying Kentucky Avenue, Player 2's deed row is a small card icon followed by
         # text on the white window. The just-bought deed's title is legitimately highlighted,
-        # but the card itself must keep its natural 20x19 shape and purple band.
+        # but the card itself must keep its natural 20x19 shape and colour band.
         white = count_pixels(deed_px, w, h, 57, 137, 167, 158, lambda r, g, b: (r, g, b) == (255, 255, 255))
         self.assertGreater(white, 1000,
-                           f"Player 2's Baltic deed row fills its control instead of leaving a white background ({white} white pixels)")
+                           f"Player 2's Kentucky deed row fills its control instead of leaving a white background ({white} white pixels)")
         icon_black = count_pixels(deed_px, w, h, 57, 137, 78, 158, lambda r, g, b: (r, g, b) == (0, 0, 0))
         self.assertLess(icon_black, 300,
-                        f"Player 2's Baltic deed card icon is a solid black block ({icon_black} black pixels)")
+                        f"Player 2's Kentucky deed card icon is a solid black block ({icon_black} black pixels)")
         self.assertGreater(count_chromatic(deed_px, w, h, 57, 137, 78, 158), 40,
-                           "Player 2's Baltic deed card icon has no purple colour band")
+                           "Player 2's Kentucky deed card icon has no colour band")
 
     def test_all_seven_players_complete_turns_and_control_wraps_round(self):
         shot = os.path.join(ROOT, "build", "roundtrip_test.bmp")
@@ -373,7 +379,7 @@ class GameTest(unittest.TestCase):
         self.assertNotIn("FATAL", r.stderr)
         with open(shot, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
-        self.assertEqual(digest, "f1dd889c8329b4e0338683b561856e04d2f27ad57503a84eaa74df346d3689c1")
+        self.assertEqual(digest, "2ea2da9cd4766ea2a25cf137314af16b677d3ea95936aba6dd39a586f51018e5")
 
     def test_extended_turn_sequence_does_not_crash(self):
         lines = [
@@ -393,7 +399,7 @@ class GameTest(unittest.TestCase):
             if os.path.exists(path):
                 os.remove(path)
         r = run_script("ui_native_script.txt", [
-            "wait 90", "click 270 176", "wait 90", "dumpwindows build/t_start.txt",
+            "wait 240", "click 270 176", "wait 90", "dumpwindows build/t_start.txt",
             "menucmd 33025", "wait 120", "dumpwindows build/t_dialog.txt",
             "key return", "wait 120", "key return", "wait 150", "dumpwindows build/t_game.txt",
             "menucmd 61442", "wait 60", "dumpwindows build/t_scale3.txt",
@@ -696,7 +702,7 @@ class GameTest(unittest.TestCase):
             data_dir = os.path.join(tmp, "data")
             os.makedirs(data_dir, exist_ok=True)
             lines = [
-                "wait 60", "click 270 176", "wait 120",
+                "wait 240", "click 270 176", "wait 120",
                 "menu 129 1", "wait 90", "key return", "wait 90", "key return", "wait 120",
             ]
             for _ in range(6):
@@ -878,7 +884,7 @@ class GameTest(unittest.TestCase):
         name = "deed_drag"
         remove_snapshots(name)
         r = run_script("deed_drag_script.txt", [
-            *NEW_TWO_PLAYER_GAME, "click 415 310", "wait 1200", "key return", "wait 900",
+            *NEW_TWO_PLAYER_GAME, *PLAYER_DEEDS_BOUGHT,
             *OPEN_PLAYER_1_DEEDS, *OPEN_PLAYER_2_DEEDS,
             "click 180 100", "wait 120",
             "mousedown 105 147", "wait 20", "mousemove 80 135", "wait 20", "mousemove 38 100", "wait 20",
@@ -892,7 +898,7 @@ class GameTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "build"), prefix="buy-modeless-") as tmp:
             rel = os.path.relpath(tmp, ROOT).replace("\\", "/")
             lines = [
-                "wait 120", "click 270 176", "wait 180",
+                "wait 240", "click 270 176", "wait 180",
                 "menu 129 1", "waitdialog 356 116 300", "wait 30", "key return", "wait 90", "key return", "wait 120"]
             for turn in range(turns):
                 lines += [
