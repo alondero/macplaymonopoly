@@ -66,7 +66,7 @@ time. A manual scripted run looks like:
 | `game.toml` | Monopoly's machine-independent build and runtime settings |
 | `game.local.toml` | Machine-specific source archive path; never committed |
 | `extract.py` | Extractor for Monopoly's split installer archive |
-| `hooks.c` | Monopoly-specific method dispatch and window behaviour |
+| `hooks.c` | Method dispatch, window and dialog behaviour, and the queue calls behind deed selection |
 | `tests/test_game.py` | Recompiler regression checks and scripted game tests |
 
 ## Legal note
