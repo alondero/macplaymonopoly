@@ -5,6 +5,7 @@ game.local.toml
 
 # Generated extraction, recompilation, objects, screenshots, and the linked executable.
 build/
+dist/
 monopoly.exe
 
 # Local agent and editor state.
