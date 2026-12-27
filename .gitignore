@@ -18,3 +18,4 @@ monopoly.exe
 __pycache__/
 *.py[cod]
 .ruff_cache/
+/monopoly

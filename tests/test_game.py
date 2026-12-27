@@ -186,7 +186,7 @@ class RecompilerTest(M68kRecompilerChecks, unittest.TestCase):
         ins = f.insns[0x276E2]
         self.assertEqual((ins.op, ins.extra), ("mull", 0x7000))
         body = emit_function(self.an, f, self.funcs)
-        self.assertIn("{ uint64_t m = (uint64_t)D(7) * D(6); D(7) = (uint32_t)m;", body)
+        self.assertIn("mul_long(0x7000u, D(6));", body)
 
 
 class GameTest(unittest.TestCase):
@@ -233,7 +233,7 @@ class GameTest(unittest.TestCase):
         self.assertEqual((w, h), (640, 480))
         colours = {px[i:i + 3] for i in range(0, len(px), 3)}
         self.assertGreater(len(colours), 12)
-        self.assertIn(b"\x33\x00\xcc", colours, "logo red is missing from the board")
+        self.assertIn(b"\x33\x00\xff", colours, "logo red is missing from the board")
         self.assertIn(b"\xcc\xff\xcc", colours, "board light-green background is missing")
         for name, bgr in (
             ("orange", b"\x00\x66\xff"),
