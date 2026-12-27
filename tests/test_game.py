@@ -142,6 +142,8 @@ def installer_applications():
             f.write(inner)
         return [f for f in archive.unpack(inner_path) if f.kind == "m68k"]
 
+# Left of the Auction button, which covers the other die when a property is offered.
+FIRST_DIE = "click 378 311"
 SM_CXMAXTRACK = 59
 SM_CYMAXTRACK = 60
 
@@ -370,8 +372,7 @@ class GameTest(unittest.TestCase):
             lines += ["click 184 281", "wait 240"]
         lines += ["key return", "wait 400"]
         for shot in shots:
-            # The first die, which is left of the Auction button when a property is offered.
-            lines += [f"screenshot {shot}", "click 378 311", "wait 300", "key return", "wait 300"]
+            lines += [f"screenshot {shot}", FIRST_DIE, "wait 300", "key return", "wait 300"]
         r = run_script("roundtrip_test_script.txt", [*lines, "quit"], timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         self.assertNotIn("FATAL", r.stderr)
@@ -724,10 +725,10 @@ class GameTest(unittest.TestCase):
             ]
             for _ in range(6):
                 lines += [
-                    "click 415 310", "wait 360", "key return", "wait 120",
-                    f"dumpwindows {dump_rel}", f"screenshot {shot_rel}", "wait 20",
+                    FIRST_DIE, "wait 360", "key return", "wait 120",
+                    f"dumpwindows {dump_rel}", f"screenshot {shot_rel}", "wait 90",
                     "key return", "wait 120",
-                    f"dumpwindows {dump_rel}", f"screenshot {shot_rel}", "wait 20",
+                    f"dumpwindows {dump_rel}", f"screenshot {shot_rel}", "wait 90",
                 ]
             lines.append("quit")
             with open(script_path, "w") as f:
@@ -744,12 +745,13 @@ class GameTest(unittest.TestCase):
             status_before_buy_close = None
             status_after_buy_close = None
             board_after_buy_close = None
+            board_captured_wall = 0.0
             with subprocess.Popen(
                 [EXE, "--script", script_path, "--data-dir", data_dir],
                 cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             ) as proc:
                 try:
-                    while proc.poll() is None and time.monotonic() - t0 < 90:
+                    while proc.poll() is None and time.monotonic() - t0 < 120:
                         wins = enum_pid_windows(proc.pid)
                         titles = {t for _, t in wins if t}
                         if "Status" in titles:
@@ -762,6 +764,7 @@ class GameTest(unittest.TestCase):
                         for hwnd, title in wins:
                             if title not in ("Monopoly", "Status"):
                                 continue
+                            captured_wall = time.time()
                             cap = capture_client(hwnd)
                             if cap is None:
                                 continue
@@ -782,11 +785,14 @@ class GameTest(unittest.TestCase):
                                     status_after_buy_close = hsh
                                 elif title == "Monopoly":
                                     board_after_buy_close = (w, h, stride, raw)
+                                    board_captured_wall = captured_wall
                         if (buy_closed_wall is not None and board_after_buy_close is not None
                                 and status_after_buy_close is not None
                                 and os.path.exists(shot) and os.path.exists(dump)
-                                and os.path.getmtime(dump) >= buy_closed_wall
-                                and os.path.getmtime(shot) >= buy_closed_wall
+                                and os.path.getmtime(dump) >= buy_closed_wall + 1.0
+                                and os.path.getmtime(shot) >= buy_closed_wall + 1.0
+                                # The script waits after each screenshot, so both show the same moment.
+                                and 0 <= board_captured_wall - os.path.getmtime(shot) < 0.75
                                 and os.path.getsize(dump) > 0
                                 and os.path.getsize(shot) >= 54):
                             with open(shot, "rb") as f:
@@ -924,7 +930,7 @@ class GameTest(unittest.TestCase):
                 "menu 129 1", "waitdialog 356 116 300", "wait 30", "key return", "wait 90", "key return", "wait 120"]
             for turn in range(turns):
                 lines += [
-                    "click 415 310", "wait 240", f"dumpwindows {rel}/offer{turn}.txt",
+                    FIRST_DIE, "wait 240", f"dumpwindows {rel}/offer{turn}.txt",
                     "menucmd 34049", "wait 15", f"dumpwindows {rel}/deeds{turn}.txt",
                     "menucmd 33034", "wait 15", f"dumpwindows {rel}/options{turn}.txt",
                     "key return", "wait 15", f"dumpwindows {rel}/closed{turn}.txt",
@@ -940,25 +946,32 @@ class GameTest(unittest.TestCase):
                 _, wins, _ = parse_windows_dump(os.path.join(tmp, f"{stage}{turn}.txt"))
                 return {w["title"]: w["enabled"] for w in wins if w["visible"] == "1"}
 
-            # Windowed dice are not repeatable, so play on until a player lands on an unowned property.
+            # Windowed dice are not repeatable, so play on, and in another game if need be, until a
+            # player lands on an unowned property.
             found = None
-            with subprocess.Popen([EXE, "--script", script, "--data-dir", data_dir], cwd=ROOT,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
-                try:
-                    deadline = time.monotonic() + 75
-                    turn = 0
-                    while found is None and turn < turns and time.monotonic() < deadline:
-                        if os.path.exists(os.path.join(tmp, f"done{turn}.txt")):
-                            if "Buy" in enabled("offer", turn):
-                                found = turn
-                            turn += 1
-                        elif proc.poll() is not None:
-                            break
-                        else:
-                            time.sleep(0.05)
-                finally:
-                    if proc.poll() is None:
-                        proc.terminate()
+            for _ in range(3):
+                for name in os.listdir(tmp):
+                    if name.endswith(".txt") and name != "script.txt":
+                        os.remove(os.path.join(tmp, name))
+                with subprocess.Popen([EXE, "--script", script, "--data-dir", data_dir], cwd=ROOT,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+                    try:
+                        deadline = time.monotonic() + 75
+                        turn = 0
+                        while found is None and turn < turns and time.monotonic() < deadline:
+                            if os.path.exists(os.path.join(tmp, f"done{turn}.txt")):
+                                if "Buy" in enabled("offer", turn):
+                                    found = turn
+                                turn += 1
+                            elif proc.poll() is not None:
+                                break
+                            else:
+                                time.sleep(0.05)
+                    finally:
+                        if proc.poll() is None:
+                            proc.terminate()
+                if found is not None:
+                    break
             self.assertIsNotNone(found, "no property was offered for sale")
             everything = {"Monopoly": "1", "Status": "1", "Buy": "1"}
             self.assertEqual(enabled("offer", found), everything)
