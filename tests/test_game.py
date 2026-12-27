@@ -359,27 +359,30 @@ class GameTest(unittest.TestCase):
                            "Player 2's Kentucky deed card icon has no colour band")
 
     def test_all_seven_players_complete_turns_and_control_wraps_round(self):
-        shot = os.path.join(ROOT, "build", "roundtrip_test.bmp")
-        if os.path.exists(shot):
-            os.remove(shot)
+        shots = [f"build/turns_{n:02d}.bmp" for n in range(40)]
         lines = [
             "wait 120", "click 270 176", "wait 300",
             "menu 129 1", "wait 180", "key return", "wait 240"]
         for _ in range(5):
             lines += ["click 184 281", "wait 240"]
         lines += ["key return", "wait 400"]
-        for _ in range(10):
-            lines += ["click 415 310"]
-            for _ in range(3):
-                lines += ["wait 1800", "key return"]
-            lines += ["wait 900"]
-        lines += ["screenshot build/roundtrip_test.bmp", "quit"]
-        r = run_script("roundtrip_test_script.txt", lines, timeout=30)
+        for shot in shots:
+            # The first die, which is left of the Auction button when a property is offered.
+            lines += [f"screenshot {shot}", "click 378 311", "wait 300", "key return", "wait 300"]
+        r = run_script("roundtrip_test_script.txt", [*lines, "quit"], timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         self.assertNotIn("FATAL", r.stderr)
-        with open(shot, "rb") as f:
-            digest = hashlib.sha256(f.read()).hexdigest()
-        self.assertEqual(digest, "2ea2da9cd4766ea2a25cf137314af16b677d3ea95936aba6dd39a586f51018e5")
+        turns = []
+        for shot in shots:
+            w, h, px = read_bmp(os.path.join(ROOT, shot))
+            # A pair of small dice in the Status window marks the player whose turn it is.
+            marked = [player for player in range(1, 8)
+                      if count_pixels(px, w, h, 325, 40 + 17 * player, 343, 53 + 17 * player,
+                                      lambda r, g, b: (r, g, b) == (255, 255, 204)) > 20]
+            if len(marked) == 1 and turns[-1:] != marked:
+                turns += marked
+        self.assertEqual(set(turns), set(range(1, 8)), f"not every player had a turn: {turns}")
+        self.assertIn(turns[0], turns[1:], f"play did not come back to the first player: {turns}")
 
     def test_extended_turn_sequence_does_not_crash(self):
         lines = [
@@ -448,7 +451,7 @@ class GameTest(unittest.TestCase):
         self.assertEqual(board["enabled"], "0", "the board was not disabled while the dialog is modal")
         menu = board["menu"].split(",")
         self.assertIn("&Enhancements", menu)
-        self.assertIn("&Level:", menu)
+        self.assertNotIn("&Level:", menu, "the dialog's pop-up menu is on the menu bar")
         self.assertTrue(all(item not in ("", "&") for item in menu), menu)
         dialog_mac = next(m for m in mac if m["title"] == "New Player")
         self.assertEqual((dialog_mac["visible"], dialog_mac["native"], dialog_mac["front"]), ("1", "1", "1"))
