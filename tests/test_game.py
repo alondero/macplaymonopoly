@@ -142,6 +142,9 @@ def installer_applications():
             f.write(inner)
         return [f for f in archive.unpack(inner_path) if f.kind == "m68k"]
 
+SM_CXMAXTRACK = 59
+SM_CYMAXTRACK = 60
+
 
 class ExtractionTest(unittest.TestCase):
     def test_extracts_the_colour_application(self):
@@ -426,6 +429,17 @@ class GameTest(unittest.TestCase):
             self.assertEqual(len(found), 1, f"expected one native {title!r} window owned by {owner!r}: {windows}")
             return found[0]
 
+        def assert_client(window, width, height):
+            """Windows keeps a sizable window within the desktop, so a small one cuts large scales short."""
+            most = [ctypes.windll.user32.GetSystemMetrics(n) for n in (SM_CXMAXTRACK, SM_CYMAXTRACK)]
+            frame = (40, 100)
+            for actual, wanted, limit, around in zip(window["client"].split("x"), (width, height), most, frame, strict=True):
+                if wanted + around <= limit:
+                    self.assertEqual(int(actual), wanted, window)
+                else:
+                    self.assertLessEqual(limit - around, int(actual), window)
+                    self.assertLessEqual(int(actual), wanted, window)
+
         # Startup: the Mac Background window is virtual and the board is the only native window.
         state, wins, mac = load("t_start.txt")
         self.assertEqual((state.get("scale"), state.get("headless")), ("2", "0"))
@@ -474,16 +488,16 @@ class GameTest(unittest.TestCase):
         # Enhancements > UI Scale 3x, 4x, 5x and 2x rescale every native window live.
         state, wins, _ = load("t_scale3.txt")
         self.assertEqual(state.get("scale"), "3")
-        self.assertEqual(by_title(wins, "Monopoly", "")["client"], "939x939")
-        self.assertEqual(by_title(wins, "Status")["client"], "552x885")
+        assert_client(by_title(wins, "Monopoly", ""), 939, 939)
+        assert_client(by_title(wins, "Status"), 552, 885)
         state, wins, _ = load("t_scale4.txt")
         self.assertEqual(state.get("scale"), "4")
-        self.assertEqual(by_title(wins, "Monopoly", "")["client"], "1252x1252")
-        self.assertEqual(by_title(wins, "Status")["client"], "736x1180")
+        assert_client(by_title(wins, "Monopoly", ""), 1252, 1252)
+        assert_client(by_title(wins, "Status"), 736, 1180)
         state, wins, _ = load("t_scale5.txt")
         self.assertEqual(state.get("scale"), "5")
-        self.assertEqual(by_title(wins, "Monopoly", "")["client"], "1565x1565")
-        self.assertEqual(by_title(wins, "Status")["client"], "920x1475")
+        assert_client(by_title(wins, "Monopoly", ""), 1565, 1565)
+        assert_client(by_title(wins, "Status"), 920, 1475)
         state, wins, _ = load("t_scale2.txt")
         self.assertEqual(state.get("scale"), "2")
         self.assertEqual(by_title(wins, "Monopoly", "")["client"], "626x626")
@@ -726,6 +740,7 @@ class GameTest(unittest.TestCase):
             buy_closed_wall = None
             status_roll_hashes = set()
             board_move_hashes = set()
+            status_last_seen = None
             status_before_buy_close = None
             status_after_buy_close = None
             board_after_buy_close = None
@@ -758,7 +773,10 @@ class GameTest(unittest.TestCase):
                                 elif title == "Monopoly":
                                     board_move_hashes.add(hsh)
                             if buy_open and buy_closed_mono is None and title == "Status":
-                                status_before_buy_close = hsh
+                                # Keep the first settled picture: a later one can already show the purchase.
+                                if status_before_buy_close is None and hsh == status_last_seen:
+                                    status_before_buy_close = hsh
+                                status_last_seen = hsh
                             if buy_closed_mono is not None and time.monotonic() - buy_closed_mono >= 1.0:
                                 if title == "Status":
                                     status_after_buy_close = hsh
@@ -793,6 +811,7 @@ class GameTest(unittest.TestCase):
                 f"token movement did not animate on Win32 Monopoly window ({len(board_move_hashes)} frames)",
             )
             self.assertIsNotNone(buy_closed_mono, "no property Buy dialog completed during scripted turns")
+            self.assertIsNotNone(status_before_buy_close, "the Status window never settled while Buy was open")
             self.assertIsNotNone(status_after_buy_close)
             self.assertNotEqual(
                 status_after_buy_close, status_before_buy_close,
