@@ -58,6 +58,12 @@ time. A manual scripted run looks like:
 .\monopoly.exe --headless --script path\to\script.txt --data-dir path\to\data
 ```
 
+## Centris updates
+
+Every day the "Update centris" workflow looks for a newer Centris that passed its own checks. It builds and tests the game with
+it, and commits it to `main` if everything works. If not, the game keeps its version and an issue links to the failed run. It can
+also be started by hand under Actions. Players get the update with the next release.
+
 ## Releases
 
 The [releases page](https://github.com/alondero/macplaymonopoly/releases) has ready-made builds for Windows and Android. They leave out the
