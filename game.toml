@@ -19,3 +19,6 @@ enhancements_menu = true
 screen_depth = 8             # the game insists on a 256-colour screen
 hooks = ["hooks.c"]
 init = "monopoly_init"
+
+[android]
+icon = "original"
