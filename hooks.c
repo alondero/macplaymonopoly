@@ -105,6 +105,45 @@ static void dequeue(uint32_t op) {
     D(0) = 0;
 }
 
+/* The game plays many effects synchronously, through SndPlay with a nil channel, which
+ * stalls the whole program for the sound's duration. Give those calls a real channel and
+ * ask for async playback so the game keeps running while the sound plays. */
+void t_SndNewChannel(uint32_t op);
+void t_SndPlay(uint32_t op);
+
+static uint32_t sound_channel;
+
+static int ensure_sound_channel(void) {
+    if (sound_channel) return 1;
+    uint32_t save = A(7);
+    uint32_t chanp = mm_new_ptr(4);
+    WR32(chanp, 0);
+    PUSH16(0);
+    PUSH32(chanp);
+    PUSH16(0);
+    PUSH32(0);
+    PUSH32(0);
+    t_SndNewChannel(0);
+    int16_t err = (int16_t)RD16(save - 2);
+    A(7) = save;
+    if (!err) sound_channel = RD32(chanp);
+    mm_dispose_ptr(chanp);
+    return sound_channel != 0;
+}
+
+static void play_sound_without_waiting(uint32_t op) {
+    uint32_t sp = A(7);
+    int async = RD16(sp) != 0;
+    uint32_t ch = RD32(sp + 6);
+    if (!ch || !async) {
+        if (ensure_sound_channel()) {
+            WR16(sp, 0x0100);
+            WR32(sp + 6, sound_channel);
+        }
+    }
+    t_SndPlay(op);
+}
+
 void monopoly_init(void) {
     rt_resolve_hook = resolve_call;
     wm_main_rank_hook = main_window_rank;
@@ -112,4 +151,5 @@ void monopoly_init(void) {
     trap_register(0xA97F, is_dialog_event);
     trap_register(0xA96F, enqueue);
     trap_register(0xA96E, dequeue);
+    trap_register(0xA805, play_sound_without_waiting);
 }

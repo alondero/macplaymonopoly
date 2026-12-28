@@ -300,6 +300,12 @@ class GameTest(unittest.TestCase):
         self.assertNotEqual(crop(before_px, 322, 105, 492, 283), crop(px, 322, 105, 492, 283),
                             "status text did not advance after clicking the dice")
 
+    def test_synchronous_sound_effects_play_in_the_background(self):
+        with open(os.path.join(ROOT, "hooks.c")) as f:
+            src = f.read()
+        self.assertIn("trap_register(0xA805, play_sound_without_waiting)", src)
+        self.assertIn("void t_SndPlay(uint32_t op);", src)
+
     def test_picture_button_custom_draw_binds_owner_port(self):
         with open(os.path.join(RUNTIME, "control.c")) as f:
             src = f.read()
