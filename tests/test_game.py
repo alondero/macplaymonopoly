@@ -300,6 +300,16 @@ class GameTest(unittest.TestCase):
         self.assertNotEqual(crop(before_px, 322, 105, 492, 283), crop(px, 322, 105, 492, 283),
                             "status text did not advance after clicking the dice")
 
+    def test_synchronous_sound_effects_play_in_the_background(self):
+        # The first roll starts a 6-second synced jingle; the status line must darken
+        # well before it would finish if the game were blocked inside SndPlay.
+        r = run_script("sound_progress_script.txt", [
+            "wait 120", "click 270 176", "wait 60",
+            "menu 129 1", "wait 60", "key return", "wait 60", "key return", "wait 60",
+            "click 415 310", "waitpixel 325 168 000000 150", "quit"])
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])
+        self.assertNotIn("FATAL", r.stderr)
+
     def test_picture_button_custom_draw_binds_owner_port(self):
         with open(os.path.join(RUNTIME, "control.c")) as f:
             src = f.read()
