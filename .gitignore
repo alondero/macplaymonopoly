@@ -6,6 +6,8 @@ game.local.toml
 # Generated extraction, recompilation, objects, screenshots, and the linked executable.
 build/
 dist/
+*.apk
+*.keystore
 monopoly.exe
 
 # Local agent and editor state.
