@@ -117,6 +117,7 @@ static int ensure_sound_channel(void) {
     if (sound_channel) return 1;
     uint32_t save = A(7);
     uint32_t chanp = mm_new_ptr(4);
+    if (!chanp) return 0;
     WR32(chanp, 0);
     PUSH16(0);
     PUSH32(chanp);
@@ -133,14 +134,13 @@ static int ensure_sound_channel(void) {
 
 static void play_sound_without_waiting(uint32_t op) {
     uint32_t sp = A(7);
-    int async = RD16(sp) != 0;
+    int async = (RD16(sp) >> 8) != 0;
     uint32_t ch = RD32(sp + 6);
-    if (!ch || !async) {
-        if (ensure_sound_channel()) {
-            WR16(sp, 0x0100);
-            WR32(sp + 6, sound_channel);
-        }
+    if (!ch && ensure_sound_channel()) {
+        ch = sound_channel;
+        WR32(sp + 6, ch);
     }
+    if (ch && !async) WR16(sp, 0x0100);
     t_SndPlay(op);
 }
 
