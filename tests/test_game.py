@@ -300,15 +300,21 @@ class GameTest(unittest.TestCase):
         self.assertNotEqual(crop(before_px, 322, 105, 492, 283), crop(px, 322, 105, 492, 283),
                             "status text did not advance after clicking the dice")
 
-    def test_synchronous_sound_effects_play_in_the_background(self):
-        # The first roll starts a 6-second synced jingle; the status line must darken
-        # well before it would finish if the game were blocked inside SndPlay.
-        r = run_script("sound_progress_script.txt", [
-            "wait 120", "click 270 176", "wait 60",
-            "menu 129 1", "wait 60", "key return", "wait 60", "key return", "wait 60",
-            "click 415 310", "waitpixel 325 168 000000 150", "quit"])
+    def test_the_first_roll_waits_for_its_jingle(self):
+        # The game plays effects that belong in sequence, such as the whistle and the jail door,
+        # with calls that return when the sound ends. The 6-second jingle before the first roll
+        # is one of them: the roll must not reach the status text while it plays.
+        during, after = "jingle_during", "jingle_after"
+        remove_snapshots("jingle_before", during, after)
+        r = run_script("jingle_script.txt", [
+            *NEW_TWO_PLAYER_GAME, *snapshot("jingle_before"), "click 415 310", "wait 300",
+            *snapshot(during), "wait 600", *snapshot(after), "quit"])
         self.assertEqual(r.returncode, 0, r.stderr[-3000:])
         self.assertNotIn("FATAL", r.stderr)
+        before, during, after = (screen_crop(name, 322, 105, 492, 283)
+                                 for name in ("jingle_before", during, after))
+        self.assertEqual(before, during, "the roll did not wait for the jingle")
+        self.assertNotEqual(before, after, "the roll never followed the jingle")
 
     def test_picture_button_custom_draw_binds_owner_port(self):
         with open(os.path.join(RUNTIME, "control.c")) as f:
