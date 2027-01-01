@@ -72,6 +72,21 @@ static void is_dialog_event(uint32_t op) {
     t_IsDialogEvent(op);
 }
 
+/* The game centres its dialogs by calling MovePortTo on the window port. QuickDraw only moves the
+ * port, but the game expects the window itself to move, so do that for window ports and leave
+ * other ports to the runtime. */
+void t_MovePortTo(uint32_t op);
+
+static void move_port_to(uint32_t op) {
+    uint32_t port = qd_port();
+    if (wm_is_window(port)) {
+        int16_t v = pop_w(), h = pop_w();
+        wm_move_window_to(port, h, v);
+        return;
+    }
+    t_MovePortTo(op);
+}
+
 /* Operating system queues: a header (flags, first, last) and elements that start with a link to
  * the next one. The game keeps the selected deeds in one, and mortgages and trades from it. */
 #define Q_HEAD 2
@@ -112,4 +127,5 @@ void monopoly_init(void) {
     trap_register(0xA97F, is_dialog_event);
     trap_register(0xA96F, enqueue);
     trap_register(0xA96E, dequeue);
+    trap_register(0xA877, move_port_to);
 }
